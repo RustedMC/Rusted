@@ -1,0 +1,22 @@
+[package]
+name = "js"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# JavaScript scripting for Rusted, as a plugin. Build: cargo build --release --target wasm32-unknown-unknown
+# Copy js.wasm into plugins/, put .js files in plugins/js/.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = "1"
+boa_engine = { version = "0.21", default-features = false }
+rusted-plugin = { path = "../../sdk/rusted-plugin" }
+getrandom02 = { package = "getrandom", version = "0.2", features = ["custom"] }
+getrandom03 = { package = "getrandom", version = "0.3" }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

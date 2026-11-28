@@ -316,3 +316,42 @@ Events whose last field is a value to change (`damage_modify`, `block_drops`, `m
 Actions happen right after your event handler returns, in order. Queries answer straight away.
 The example plugin in `examples/wasm-hello` uses most of these: a once-per-player `/kit`, a
 join counter in saved data and a welcome title.
+
+## Lua and JavaScript
+
+Don't want to write Rust? Two optional plugins run scripts. They're ordinary `.wasm` plugins, so
+nothing extra is built into the server: a server that doesn't use them pays nothing.
+
+1. Download `lua.wasm` or `js.wasm` from the [releases page](https://github.com/RustedMC/Rusted/releases) and put it in `plugins/`.
+2. Put your scripts in `plugins/lua/` (`.lua`) or `plugins/js/` (`.js`). Every file loads at start, in name order.
+
+```lua
+-- plugins/lua/welcome.lua
+on("join", function(e) title(e.player.id, "Welcome, " .. e.player.name) end)
+command("heal", "Heals you", function(e) effect(e.player.id, 6, 4, 1); reply("Healed!") end)
+on("chat", function(e) if string.find(e.message, "griefing") then return false end end)
+```
+
+```js
+// plugins/js/welcome.js
+on("join", e => title(e.player.id, `Welcome, ${e.player.name}`));
+command("heal", "Heals you", e => { effect(e.player.id, 6, 4, 1); reply("Healed!"); });
+on("chat", e => { if (e.message.includes("griefing")) return false; });
+```
+
+- `on(event, fn)` listens to any event in the table above; `e` has the same fields. Returning
+  `false` cancels it. `command(name, description, fn)` adds a command.
+- Every function in the table above is there by the same name, except `run_command` is `run`.
+  `give`'s count is optional.
+- Only events some script listens to are turned into Lua or JS values, so unused events cost
+  almost nothing.
+- Both share the plugin's limits: a script stuck in a loop runs out of fuel and that loader is
+  switched off, not the server.
+
+Which one? Lua (`lua.wasm`, 0.7 MB) is small and starts fast, but its standard library is thin:
+use `string.find(s, x)`, not `s:find(x)`, and `find` matches plain text, not Lua patterns.
+JavaScript (`js.wasm`, 6.5 MB, the [Boa](https://boajs.dev) engine) has the full modern
+language. For speed-critical plugins, write them in Rust.
+
+Build them yourself with `cargo build --release --target wasm32-unknown-unknown` in
+`examples/lua` or `examples/js`.

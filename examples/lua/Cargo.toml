@@ -1,0 +1,22 @@
+[package]
+name = "lua"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Lua scripting for Rusted, as a plugin. Build: cargo build --release --target wasm32-unknown-unknown
+# Copy lua.wasm into plugins/, put .lua files in plugins/lua/.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = "1"
+gc-arena = "0.5"
+rusted-plugin = { path = "../../sdk/rusted-plugin" }
+piccolo = "0.3.3"
+getrandom02 = { package = "getrandom", version = "0.2", features = ["custom"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

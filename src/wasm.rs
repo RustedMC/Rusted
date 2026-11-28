@@ -88,6 +88,27 @@ fn answer(h: &Host, request: &str) -> String {
         (Some("player"), Some(s)) => f.get(1).and_then(|n| s.find_by_name(n)).and_then(|id| s.get(id)).map_or(String::new(), |p| player_json(&p).to_string()),
         (Some("players"), Some(s)) => Value::Array(s.all().iter().map(player_json).collect()).to_string(),
         (Some("time"), Some(s)) => s.time().to_string(),
+        // Script loaders (lua.wasm, js.wasm) read plugins/<name>/: [{"file":..,"code":..}], 1 MB max.
+        (Some("scripts"), _) => {
+            let mut files: Vec<_> = std::fs::read_dir(std::path::Path::new("plugins").join(&h.name))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            files.sort();
+            let mut total = 0;
+            let list: Vec<Value> = files
+                .iter()
+                .filter_map(|p| {
+                    let code = std::fs::read_to_string(p).ok()?;
+                    total += code.len();
+                    (total <= MAX_DATA).then(|| serde_json::json!({ "file": p.file_name().map(|f| f.to_string_lossy()), "code": code }))
+                })
+                .collect();
+            Value::Array(list).to_string()
+        }
         (Some("get"), _) => f.get(1).and_then(|k| data().get(*k).and_then(|v| v.as_str().map(str::to_string))).unwrap_or_default(),
         (Some("set"), _) if f.len() >= 2 && !f[1].is_empty() => {
             let mut d = data();
@@ -1465,6 +1486,52 @@ mod tests {
         assert_eq!(p.on_command(&server, &me, "kit", &[]).as_deref(), Some("§aEnjoy your kit!"));
         assert_eq!(p.on_command(&server, &me, "kit", &[]).as_deref(), Some("§cYou already took your kit."), "saved data remembers");
         let _ = std::fs::remove_file(data_path(&name));
+    }
+
+    #[test]
+    fn lua_loader_runs_scripts() {
+        let Ok(bytes) = std::fs::read("examples/lua/target/wasm32-unknown-unknown/release/lua.wasm") else { return };
+        let name = format!("lua_test_{}", std::process::id());
+        let dir = std::path::Path::new("plugins").join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("a.lua"),
+            r#"local seen = {}
+               command("greet", "Greets", function(e) table.insert(seen, e.args[1]); reply(string.format("hi %s %d", e.player.name, tonumber("1") + #seen - 1)) end)
+               on("chat", function(e) if string.find(e.message, "bad") then return false end end)"#,
+        )
+        .unwrap();
+        let p = load(&name, &bytes).expect("the lua loader loads");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(p.commands.iter().any(|(c, _)| *c == "greet"));
+        let server = Server::new();
+        let me = crate::players::tests::sample(1);
+        assert_eq!(p.on_command(&server, &me, "greet", &["x".into()]).as_deref().map(|r| r.trim_end_matches(char::is_numeric).to_string()), Some("hi a ".into()));
+        assert!(!p.on_chat(&server, &me, &mut "a bad word".into()));
+        assert!(p.on_chat(&server, &me, &mut "fine".into()));
+    }
+
+    #[test]
+    fn js_loader_runs_scripts() {
+        let Ok(bytes) = std::fs::read("examples/js/target/wasm32-unknown-unknown/release/js.wasm") else { return };
+        let name = format!("js_test_{}", std::process::id());
+        let dir = std::path::Path::new("plugins").join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("a.js"),
+            r#"const seen = [];
+               command("greet", "Greets", e => { seen.push(e.args[0]); reply(`hi ${e.player.name} ${seen.length}`); });
+               on("chat", e => { if (e.message.includes("bad")) return false; });"#,
+        )
+        .unwrap();
+        let p = load(&name, &bytes).expect("the js loader loads");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(p.commands.iter().any(|(c, _)| *c == "greet"));
+        let server = Server::new();
+        let me = crate::players::tests::sample(1);
+        assert_eq!(p.on_command(&server, &me, "greet", &["x".into()]).as_deref().map(|r| r.trim_end_matches(char::is_numeric).to_string()), Some("hi a ".into()));
+        assert!(!p.on_chat(&server, &me, &mut "a bad word".into()));
+        assert!(p.on_chat(&server, &me, &mut "fine".into()));
     }
 
     #[test]

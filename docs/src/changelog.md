@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.19
+
+**Lua and JavaScript plugins**
+- Two optional plugins, `lua.wasm` and `js.wasm`, let you write plugins as plain scripts: drop one in `plugins/` and your scripts in `plugins/lua/` or `plugins/js/`.
+- Scripts listen to any event with `on(...)`, add commands with `command(...)`, and can use everything Rust plugins can (blocks, items, teleports, titles, forms, saved data).
+- They're plugins, not part of the server, so servers that don't use them pay nothing. Both are separate downloads on the release page.
+
 ## 0.6.18
 
 **Runtime plugins can do a lot more**

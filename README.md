@@ -167,6 +167,8 @@ and see the [plugin docs](https://rustedmc.github.io/Rusted/plugins/first-plugin
 **Runtime plugins** need no rebuild: drop a `.wasm` file into `plugins/` and restart. They run
 sandboxed, so a bad plugin can't take the server down. See [runtime plugins](https://rustedmc.github.io/Rusted/plugins/runtime.html)
 and [`examples/wasm-hello`](examples/wasm-hello).
+Prefer scripts? The optional `lua.wasm` and `js.wasm` plugins run Lua or JavaScript files from
+`plugins/lua/` or `plugins/js/`.
 
 Plugins can also add **custom blocks, items and mobs** straight from code, with no behavior pack, and a
 resource pack gives them their look. See [custom content](https://rustedmc.github.io/Rusted/plugins/custom-content.html)
