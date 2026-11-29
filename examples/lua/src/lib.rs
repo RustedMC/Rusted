@@ -105,6 +105,7 @@ fn install(ctx: Context<'_>) {
     global(ctx, "give", |(p, i, c): (i64, String, Option<i32>)| r::give(p, &i, c.unwrap_or(1)));
     global(ctx, "teleport", |(p, x, y, z): (i64, f32, f32, f32)| r::teleport(p, x, y, z));
     global(ctx, "set_block", |(x, y, z, b): (i32, i32, i32, String)| r::set_block(x, y, z, &b));
+    global(ctx, "set_sign", |(x, y, z, t): (i32, i32, i32, String)| r::set_sign(x, y, z, &t));
     global(ctx, "spawn_mob", |(k, x, y, z): (String, f32, f32, f32)| r::spawn_mob(&k, x, y, z));
     global(ctx, "play_sound", |(n, x, y, z): (String, f32, f32, f32)| r::play_sound(&n, x, y, z));
     global(ctx, "effect", |(p, id, a, s): (i64, i32, i32, i32)| r::effect(p, id, a, s));

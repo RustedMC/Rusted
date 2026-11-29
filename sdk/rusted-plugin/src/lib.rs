@@ -39,6 +39,7 @@ mod sys {
         pub fn reply(ptr: *const u8, len: usize);
         pub fn register_command(np: *const u8, nn: usize, dp: *const u8, dn: usize);
         pub fn set_block(x: i32, y: i32, z: i32, ptr: *const u8, len: usize);
+        pub fn set_sign(x: i32, y: i32, z: i32, ptr: *const u8, len: usize);
         pub fn give(to: i64, ptr: *const u8, len: usize, count: i32);
         pub fn teleport(to: i64, x: f32, y: f32, z: f32);
         pub fn spawn_mob(ptr: *const u8, len: usize, x: f32, y: f32, z: f32);
@@ -58,6 +59,11 @@ mod sys {
 /// Puts a block (like "minecraft:stone", or "stone") at x, y, z.
 pub fn set_block(x: i32, y: i32, z: i32, block: &str) {
     unsafe { sys::set_block(x, y, z, block.as_ptr(), block.len()) }
+}
+
+/// Writes a sign's front text (a newline between lines); place the sign block first.
+pub fn set_sign(x: i32, y: i32, z: i32, text: &str) {
+    unsafe { sys::set_sign(x, y, z, text.as_ptr(), text.len()) }
 }
 
 /// Gives a player items ("diamond" or "minecraft:diamond"); count is capped at a full stack.

@@ -25,6 +25,7 @@ const PRELUDE: &str = r#"
 const __h = {};
 function on(kind, f) { if (!__h[kind]) { __h[kind] = []; __want(kind); } __h[kind].push(f); }
 const __c = {};
+function off(kind) { delete __h[kind]; __unwant(kind); }
 function command(name, desc, f) { __register(name, desc || ""); __c[name] = f; }
 on("command", e => { const f = __c[e.command]; if (f) return f(e); });
 function __dispatch(kind, e) {
@@ -66,6 +67,7 @@ fn install(c: &mut Context) {
     });
     def(c, "teleport", |a, c| Ok(r::teleport(n(a, 0, c)? as i64, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "set_block", |a, c| Ok(r::set_block(n(a, 0, c)? as i32, n(a, 1, c)? as i32, n(a, 2, c)? as i32, &s(a, 3, c)?)));
+    def(c, "set_sign", |a, c| Ok(r::set_sign(n(a, 0, c)? as i32, n(a, 1, c)? as i32, n(a, 2, c)? as i32, &s(a, 3, c)?)));
     def(c, "spawn_mob", |a, c| Ok(r::spawn_mob(&s(a, 0, c)?, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "play_sound", |a, c| Ok(r::play_sound(&s(a, 0, c)?, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "effect", |a, c| Ok(r::effect(n(a, 0, c)? as i64, n(a, 1, c)? as i32, n(a, 2, c)? as i32, n(a, 3, c)? as i32)));
@@ -79,6 +81,11 @@ fn install(c: &mut Context) {
     def(c, "__want", |a, c| {
         let k = s(a, 0, c)?;
         WANTED.with(|w| w.borrow_mut().insert(k));
+        Ok(())
+    });
+    def(c, "__unwant", |a, c| {
+        let k = s(a, 0, c)?;
+        WANTED.with(|w| w.borrow_mut().remove(&k));
         Ok(())
     });
     def(c, "__register", |a, c| Ok(r::register_command(&s(a, 0, c)?, &s(a, 1, c)?)));

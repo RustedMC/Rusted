@@ -39,6 +39,7 @@ enum Action {
     Console(String),
     RunAs(i64, String),
     SetBlock((i32, i32, i32), String),
+    Sign((i32, i32, i32), String),
     Give(i64, String, i32),
     Teleport(i64, (f32, f32, f32)),
     Spawn(String, (f32, f32, f32)),
@@ -191,6 +192,11 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::Error> {
     l.func_wrap("rusted", "set_block", |mut c: Caller<'_, Host>, x: i32, y: i32, z: i32, p: i32, n: i32| {
         if let Some(s) = read_str(&c, p, n) {
             c.data_mut().actions.push(Action::SetBlock((x, y, z), s));
+        }
+    })?;
+    l.func_wrap("rusted", "set_sign", |mut c: Caller<'_, Host>, x: i32, y: i32, z: i32, p: i32, n: i32| {
+        if let Some(s) = read_str(&c, p, n) {
+            c.data_mut().actions.push(Action::Sign((x, y, z), s));
         }
     })?;
     l.func_wrap("rusted", "give", |mut c: Caller<'_, Host>, to: i64, p: i32, n: i32, count: i32| {
@@ -375,6 +381,11 @@ impl WasmPlugin {
                 Action::SetBlock((x, y, z), name) => {
                     if let Some(b) = crate::cmdargs::block_by_name(&name) {
                         server.set_block(0, x, y, z, b);
+                    }
+                }
+                Action::Sign(at, text) => {
+                    if let Some(p) = crate::signs::write(at, &text) {
+                        let _ = server.events.send(Event::Relay { from: 0, packet: Box::new(p) });
                     }
                 }
                 Action::Give(to, item, count) => {

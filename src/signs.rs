@@ -63,6 +63,15 @@ fn save(map: &HashMap<Pos, (String, String)>) {
     }
 }
 
+/// A plugin writes a sign's front (the sign block must already be there, placed this tick or before).
+pub fn write(p: Pos, front: &str) -> Option<Protocol> {
+    let front: String = front.chars().take(MAX_TEXT).collect();
+    let mut m = all().lock();
+    m.insert(p, (front.clone(), String::new()));
+    save(&m);
+    Some(data_packet(p, &front, ""))
+}
+
 pub fn is_sign(block: i32) -> bool {
     crate::blocks::entry(block).is_some_and(|e| e.name.ends_with("_sign") || e.name.ends_with("sign"))
 }
