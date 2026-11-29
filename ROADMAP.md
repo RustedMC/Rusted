@@ -64,6 +64,7 @@ See [PORTING.md](PORTING.md) for where each part of the PowerNukkitX port stands
 - ✅ **0.6.18** Runtime plugins can act on the world (blocks, items, teleports, mobs, effects, forms...), query it, and save data
 - ✅ **0.6.19** Lua and JavaScript plugins, as optional `.wasm` loaders
 - ✅ **0.6.20** Leaner download, sign writing for plugins
+- ✅ **0.6.21** Plugins can open profiles, the Marketplace, the Dressing Room, toasts and the sign editor
 
 ## 1.0: stable
 

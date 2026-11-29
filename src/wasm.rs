@@ -40,6 +40,7 @@ enum Action {
     RunAs(i64, String),
     SetBlock((i32, i32, i32), String),
     Sign((i32, i32, i32), String),
+    Ui(i64, String, String),
     Give(i64, String, i32),
     Teleport(i64, (f32, f32, f32)),
     Spawn(String, (f32, f32, f32)),
@@ -197,6 +198,11 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::Error> {
     l.func_wrap("rusted", "set_sign", |mut c: Caller<'_, Host>, x: i32, y: i32, z: i32, p: i32, n: i32| {
         if let Some(s) = read_str(&c, p, n) {
             c.data_mut().actions.push(Action::Sign((x, y, z), s));
+        }
+    })?;
+    l.func_wrap("rusted", "open_ui", |mut c: Caller<'_, Host>, to: i64, kp: i32, kn: i32, ap: i32, an: i32| {
+        if let (Some(k), Some(a)) = (read_str(&c, kp, kn), read_str(&c, ap, an)) {
+            c.data_mut().actions.push(Action::Ui(to, k, a));
         }
     })?;
     l.func_wrap("rusted", "give", |mut c: Caller<'_, Host>, to: i64, p: i32, n: i32, count: i32| {
@@ -386,6 +392,11 @@ impl WasmPlugin {
                 Action::Sign(at, text) => {
                     if let Some(p) = crate::signs::write(at, &text) {
                         let _ = server.events.send(Event::Relay { from: 0, packet: Box::new(p) });
+                    }
+                }
+                Action::Ui(to, kind, arg) => {
+                    if let Some(p) = server.get(to) {
+                        server.open_ui(&p, &kind, &arg);
                     }
                 }
                 Action::Give(to, item, count) => {

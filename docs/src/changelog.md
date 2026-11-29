@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.21
+
+**Open the game's own screens from plugins**
+- New `open_ui`: show a player someone's Xbox profile, a Marketplace or Dressing Room offer, a featured server's page, a toast pop-up, or the sign editor.
+- Works from Rust, `.wasm`, Lua and JavaScript plugins.
+
 ## 0.6.20
 
 **Cleaner download**

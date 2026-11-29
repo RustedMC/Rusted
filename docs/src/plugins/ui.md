@@ -137,3 +137,27 @@ Each button's commands run as the player who pressed it:
 ```
 
 The `<npc>` argument is kept for vanilla compatibility and isn't used.
+
+## Client screens
+
+`server.open_ui(&player, kind, arg)` opens one of the game's own screens for a player. It
+returns false for an unknown kind or a bad argument.
+
+| Kind | Arg | Opens |
+|---|---|---|
+| `"profile"` | a player's XUID, or `""` for their own | their Xbox profile card |
+| `"store"` | a Marketplace offer UUID | that Marketplace page |
+| `"dressing_room"` | a skin or persona offer UUID | the Dressing Room on that offer |
+| `"server_page"` | a featured server UUID | that server's page |
+| `"toast"` | `"Title|Text"` | a small pop-up at the top of the screen |
+| `"sign"` | `"x y z"` | the editor for the sign there |
+
+```rust
+// Show a player someone else's profile.
+if let Some(other) = server.find_by_name("Steve").and_then(|id| server.get(id)) {
+    server.open_ui(&player, "profile", &other.xuid);
+}
+server.open_ui(&player, "toast", "Quest done|You found the hidden cave");
+```
+
+Runtime plugins, Lua and JavaScript use `open_ui(player_id, kind, arg)`.

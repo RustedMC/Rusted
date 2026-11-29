@@ -40,6 +40,7 @@ mod sys {
         pub fn register_command(np: *const u8, nn: usize, dp: *const u8, dn: usize);
         pub fn set_block(x: i32, y: i32, z: i32, ptr: *const u8, len: usize);
         pub fn set_sign(x: i32, y: i32, z: i32, ptr: *const u8, len: usize);
+        pub fn open_ui(to: i64, kp: *const u8, kn: usize, ap: *const u8, an: usize);
         pub fn give(to: i64, ptr: *const u8, len: usize, count: i32);
         pub fn teleport(to: i64, x: f32, y: f32, z: f32);
         pub fn spawn_mob(ptr: *const u8, len: usize, x: f32, y: f32, z: f32);
@@ -64,6 +65,12 @@ pub fn set_block(x: i32, y: i32, z: i32, block: &str) {
 /// Writes a sign's front text (a newline between lines); place the sign block first.
 pub fn set_sign(x: i32, y: i32, z: i32, text: &str) {
     unsafe { sys::set_sign(x, y, z, text.as_ptr(), text.len()) }
+}
+
+/// Opens one of the player's own screens: "profile" (arg: xuid, "" for theirs), "store",
+/// "dressing_room" or "server_page" (arg: offer UUID), "toast" ("title|text"), "sign" ("x y z").
+pub fn open_ui(player: i64, kind: &str, arg: &str) {
+    unsafe { sys::open_ui(player, kind.as_ptr(), kind.len(), arg.as_ptr(), arg.len()) }
 }
 
 /// Gives a player items ("diamond" or "minecraft:diamond"); count is capped at a full stack.

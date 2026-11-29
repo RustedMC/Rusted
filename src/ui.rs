@@ -766,6 +766,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn client_screens() {
+        let me = crate::players::tests::sample(1);
+        for (k, a) in [("profile", ""), ("store", "a1b2c3d4-0000-0000-0000-000000000001"), ("toast", "Hi|there"), ("sign", "1 64 2")] {
+            assert!(screen(&me, k, a).is_some(), "{k}");
+        }
+        assert!(screen(&me, "store", "not-a-uuid").is_none());
+        assert!(screen(&me, "sign", "1 2").is_none());
+        assert!(screen(&me, "nope", "").is_none());
+    }
+
+    #[test]
     fn sign_input_keeps_locked_lines() {
         let server = Server::new();
         let got = std::sync::Arc::new(Mutex::new(None));
@@ -802,3 +813,45 @@ mod tests {
     }
 }
 
+
+// ---- client screens (PNX Player.showXboxProfile, ShowStoreOfferPacket, ToastRequestPacket)
+// shortcut: no end credits screen, bedrock-rs doesn't export CreditsState; add when it does.
+
+/// The packet that opens one of the client's own screens for `player`, or None for an unknown
+/// `kind` or bad arg. Kinds: "profile" (arg: xuid, or empty for their own), "store" (marketplace
+/// offer UUID), "dressing_room" (offer UUID), "server_page" (server UUID), "toast" ("title|text"),
+/// "sign" ("x y z": opens the sign editor).
+pub fn screen(player: &PlayerInfo, kind: &str, arg: &str) -> Option<Protocol> {
+    use bedrock::protocol::ProtoVersionPackets;
+    use bedrock::protocol::v662::enums::ShowStoreOfferRedirectType as R;
+    use bedrock::protocol::v662::packets as p;
+    type Offer = <Protocol as ProtoVersionPackets>::ShowStoreOfferPacket;
+    let store = |redirect_type| -> Option<Protocol> {
+        Some(Protocol::ShowStoreOfferPacket(Box::new(Offer { product_id: arg.trim().parse().ok()?, redirect_type })))
+    };
+    Some(match kind {
+        "profile" => Protocol::ShowProfilePacket(Box::new(p::ShowProfilePacket { player_xuid: if arg.is_empty() { player.xuid.clone() } else { arg.into() } })),
+        "store" => store(R::MarketplaceOffer)?,
+        "dressing_room" => store(R::DressingRoomOffer)?,
+        "server_page" => store(R::ThirdPartyServerPage)?,
+        "toast" => {
+            let (title, content) = arg.split_once('|').unwrap_or((arg, ""));
+            Protocol::ToastRequestPacket(Box::new(p::ToastRequestPacket { title: title.into(), content: content.into() }))
+        }
+        "sign" => {
+            let v: Vec<i32> = arg.split(' ').filter_map(|x| x.parse().ok()).collect();
+            let [x, y, z] = v[..] else { return None };
+            crate::signs::open_packet((x, y, z))
+        }
+        _ => return None,
+    })
+}
+
+impl Server {
+    /// Opens a client screen for a player: see [`screen`]. Returns false for an unknown kind.
+    pub fn open_ui(&self, player: &PlayerInfo, kind: &str, arg: &str) -> bool {
+        let Some(packet) = screen(player, kind, arg) else { return false };
+        let _ = self.events.send(Event::Packet { to: player.id, packet: Box::new(packet) });
+        true
+    }
+}

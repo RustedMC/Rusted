@@ -68,6 +68,10 @@ fn install(c: &mut Context) {
     def(c, "teleport", |a, c| Ok(r::teleport(n(a, 0, c)? as i64, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "set_block", |a, c| Ok(r::set_block(n(a, 0, c)? as i32, n(a, 1, c)? as i32, n(a, 2, c)? as i32, &s(a, 3, c)?)));
     def(c, "set_sign", |a, c| Ok(r::set_sign(n(a, 0, c)? as i32, n(a, 1, c)? as i32, n(a, 2, c)? as i32, &s(a, 3, c)?)));
+    def(c, "open_ui", |a, c| {
+        let arg = if a.len() > 2 { s(a, 2, c)? } else { String::new() };
+        Ok(r::open_ui(n(a, 0, c)? as i64, &s(a, 1, c)?, &arg))
+    });
     def(c, "spawn_mob", |a, c| Ok(r::spawn_mob(&s(a, 0, c)?, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "play_sound", |a, c| Ok(r::play_sound(&s(a, 0, c)?, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "effect", |a, c| Ok(r::effect(n(a, 0, c)? as i64, n(a, 1, c)? as i32, n(a, 2, c)? as i32, n(a, 3, c)? as i32)));

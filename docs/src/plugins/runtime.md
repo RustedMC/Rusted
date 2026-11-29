@@ -301,6 +301,7 @@ Events whose last field is a value to change (`damage_modify`, `block_drops`, `m
 | `register_command(name, description)` | adds a command (in `init` only) |
 | `set_block(x, y, z, block)` | places a block ("stone" or "minecraft:stone") |
 | `set_sign(x, y, z, text)` | writes a sign's front text (place the sign first; newlines split lines) |
+| `open_ui(player_id, kind, arg)` | opens a client screen: `"profile"` (arg: xuid, `""` for their own), `"store"` / `"dressing_room"` / `"server_page"` (arg: offer UUID), `"toast"` (`"title|text"`), `"sign"` (`"x y z"`) |
 | `give(player_id, item, count)` | gives items, up to a full stack |
 | `teleport(player_id, x, y, z)` | moves a player |
 | `spawn_mob(kind, x, y, z)` | spawns a mob ("zombie") |
