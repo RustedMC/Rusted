@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.20
+
+**Cleaner download**
+- The server download now holds only what you need: the server, its start script, `data/`, and a `licenses/` folder.
+
+**Plugins**
+- Plugins can write sign text (`set_sign`), from Rust, Lua or JavaScript.
+- JavaScript scripts can stop listening to an event with `off(...)`.
+
 ## 0.6.19
 
 **Lua and JavaScript plugins**
