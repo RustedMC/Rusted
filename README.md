@@ -137,7 +137,7 @@ counts, NPCs that send players to your other servers, a sidebar and a settings m
 
 The full list of what's done and what isn't is in [ROADMAP.md](ROADMAP.md).
 
-## Plugins, in Rust
+## Plugins: Rust, Lua or JavaScript
 
 Rusted is a plain vanilla server: it ships with **no gameplay plugins** (no economy,
 lifesteal, ranks or lobby). Write your own in Rust and they load with the server.
@@ -167,8 +167,19 @@ and see the [plugin docs](https://rustedmc.github.io/Rusted/plugins/first-plugin
 **Runtime plugins** need no rebuild: drop a `.wasm` file into `plugins/` and restart. They run
 sandboxed, so a bad plugin can't take the server down. See [runtime plugins](https://rustedmc.github.io/Rusted/plugins/runtime.html)
 and [`examples/wasm-hello`](examples/wasm-hello).
-Prefer scripts? The optional `lua.wasm` and `js.wasm` plugins run Lua or JavaScript files from
-`plugins/lua/` or `plugins/js/`.
+
+**Lua and JavaScript, too.** Don't know Rust? Drop the optional `lua.wasm` or `js.wasm` into
+`plugins/` and write plugins as plain scripts in `plugins/lua/` or `plugins/js/`. Same events,
+same powers (blocks, items, teleports, forms, saved data), no compiler needed:
+
+```lua
+-- plugins/lua/welcome.lua
+on("join", function(e) title(e.player.id, "Welcome, " .. e.player.name) end)
+command("heal", "Heals you", function(e) effect(e.player.id, 6, 4, 1); reply("Healed!") end)
+```
+
+Rust is still the fastest; scripts are perfect for homes, warps, chat filters and the like. Servers
+that don't use them pay nothing. See [Lua and JavaScript](https://rustedmc.github.io/Rusted/plugins/runtime.html#lua-and-javascript).
 
 Plugins can also add **custom blocks, items and mobs** straight from code, with no behavior pack, and a
 resource pack gives them their look. See [custom content](https://rustedmc.github.io/Rusted/plugins/custom-content.html)
@@ -185,7 +196,7 @@ Measured on the same Windows 11 PC, each server in a fresh folder with a fresh w
 | CPU time used (start + 30 s idle) | **0.5 s** | 34.5 s |
 | Install size (incl. world) | **20 MB** (one .exe) | 238 MB (jar + Java runtime) |
 
-Plus: no Java to install, custom blocks/items/mobs from plain code, and the vanilla mechanics ported 1:1 from PNX.
+Plus: no Java to install, plugins in Rust, Lua or JavaScript, custom blocks/items/mobs from plain code, and the vanilla mechanics ported 1:1 from PNX.
 These are idle numbers; a busy server uses more on both. BDS was not measured.
 
 ## Under the hood

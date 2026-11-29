@@ -13,6 +13,7 @@
 
 - [Your first plugin](plugins/first-plugin.md)
 - [Runtime plugins (.wasm)](plugins/runtime.md)
+- [Lua and JavaScript](plugins/scripts.md)
 - [Events](plugins/events.md)
 - [The server handle](plugins/server.md)
 - [Commands](plugins/commands.md)

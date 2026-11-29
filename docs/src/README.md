@@ -13,7 +13,7 @@ with villagers, but some features are still missing or simpler than in PNX. The
 
 - **Running a server:** [Getting started](getting-started.md), then [Configuration](configuration.md).
 - **Hosting it for friends:** [Hosting on a VPS](hosting.md).
-- **Writing plugins:** [Your first plugin](plugins/first-plugin.md).
+- **Writing plugins:** [Your first plugin](plugins/first-plugin.md) in Rust, or [Lua and JavaScript](plugins/scripts.md) if you'd rather write scripts.
 
 ## Links
 
