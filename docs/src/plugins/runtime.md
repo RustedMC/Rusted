@@ -300,6 +300,7 @@ Events whose last field is a value to change (`damage_modify`, `block_drops`, `m
 | `reply(text)` | answers a command, or edits a chat or death message |
 | `register_command(name, description)` | adds a command (in `init` only) |
 | `set_block(x, y, z, block)` | places a block ("stone" or "minecraft:stone") |
+| `set_sign(x, y, z, text)` | writes a sign's front text (place the sign first; newlines split lines) |
 | `give(player_id, item, count)` | gives items, up to a full stack |
 | `teleport(player_id, x, y, z)` | moves a player |
 | `spawn_mob(kind, x, y, z)` | spawns a mob ("zombie") |
@@ -342,7 +343,7 @@ on("chat", e => { if (e.message.includes("griefing")) return false; });
 - `on(event, fn)` listens to any event in the table above; `e` has the same fields. Returning
   `false` cancels it. `command(name, description, fn)` adds a command.
 - Every function in the table above is there by the same name, except `run_command` is `run`.
-  `give`'s count is optional.
+  `give`'s count is optional. In JS, `off(event)` stops listening.
 - Only events some script listens to are turned into Lua or JS values, so unused events cost
   almost nothing.
 - Both share the plugin's limits: a script stuck in a loop runs out of fuel and that loader is
