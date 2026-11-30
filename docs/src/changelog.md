@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.3
+
+**Mobs don't come back after a restart**
+- End city shulkers are saved with the world and spawn only once. Before, every restart brought back every shulker, even the ones you killed.
+- The server remembers which chunks already got their animals, so restarts don't add new herds.
+
 ## 0.7.2
 
 **Composters and dispensers like vanilla**

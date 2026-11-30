@@ -72,15 +72,13 @@ pub fn tick(server: &Server) {
 
 /// Spawns end city shulkers once per chunk around players.
 fn spawn_shulkers(server: &Server) {
-    static DONE: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::new(None);
     let Some(end) = END.get() else { return };
     let base = dims::base(dims::END) as f32;
     for p in server.all().into_iter().filter(|p| dims::of_f(p.pos.1) == dims::END) {
         let (pcx, pcz) = ((p.pos.0.floor() as i32) >> 4, (p.pos.2.floor() as i32) >> 4);
         for cx in pcx - 3..=pcx + 3 {
             for cz in pcz - 3..=pcz + 3 {
-                // TODO: remember which chunks already spawned, right now a restart spawns them again
-                if !DONE.lock().get_or_insert_with(Default::default).insert((cx, cz)) {
+                if !server.mobs.first_end_roll(cx, cz) {
                     continue;
                 }
                 for (id, at) in end.entities(cx, cz) {

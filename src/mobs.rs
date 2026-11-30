@@ -592,6 +592,8 @@ pub struct Mobs {
     arrows: Mutex<Vec<Arrow>>,
     /// Chunks that already had their chance of animals.
     rolled: Mutex<HashSet<(i32, i32)>>,
+    /// End chunks whose end city shulkers already spawned.
+    end_rolled: Mutex<HashSet<(i32, i32)>>,
     rng: Mutex<u64>,
 }
 
@@ -937,6 +939,11 @@ fn walkable(b: i32) -> bool {
 }
 
 impl Mobs {
+    /// True the first time End chunk (cx, cz) asks: its end city shulkers spawn once, ever.
+    pub fn first_end_roll(&self, cx: i32, cz: i32) -> bool {
+        self.end_rolled.lock().insert((cx, cz))
+    }
+
     fn rand(&self) -> u32 {
         let mut s = self.rng.lock();
         if *s == 0 {
@@ -4097,7 +4104,7 @@ impl Mobs {
         use std::fmt::Write;
         let mut out = String::from("# Rusted mobs v1: kind x y z yaw health baby owner sitting color sheared job saddled temper\n");
         for m in self.mobs.lock().values() {
-            let keep = matches!(m.kind, Kind::Villager | Kind::IronGolem | Kind::ArmorStand) || m.owner.is_some() || m.saddled || m.kept || m.temper > 0;
+            let keep = matches!(m.kind, Kind::Villager | Kind::IronGolem | Kind::ArmorStand | Kind::Shulker) || m.owner.is_some() || m.saddled || m.kept || m.temper > 0;
             if m.dying > 0 || !keep {
                 continue;
             }
@@ -4120,6 +4127,12 @@ impl Mobs {
                 let _ = writeln!(out, " {t}");
             }
         }
+        // Chunks that already spawned their animals (c) and end city shulkers (e).
+        for (tag, set) in [("c", &self.rolled), ("e", &self.end_rolled)] {
+            for (x, z) in set.lock().iter() {
+                let _ = writeln!(out, "{tag} {x} {z}");
+            }
+        }
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, out)?;
         std::fs::rename(&tmp, path)
@@ -4134,9 +4147,9 @@ impl Mobs {
         for line in text.lines() {
             let f: Vec<&str> = line.split_whitespace().collect();
             match f.as_slice() {
-                ["c", x, z] => {
+                [tag @ ("c" | "e"), x, z] => {
                     if let (Ok(x), Ok(z)) = (x.parse(), z.parse()) {
-                        self.rolled.lock().insert((x, z));
+                        if *tag == "c" { &self.rolled } else { &self.end_rolled }.lock().insert((x, z));
                     }
                 }
                 ["m", kind, x, y, z, yaw, health, baby, owner, sitting, color, sheared, extra @ ..] => {
@@ -4668,6 +4681,25 @@ mod tests {
         let back = again.mobs.lock();
         assert!(back.values().any(|m| m.kind == Kind::Pig && m.saddled));
         assert!(back.values().any(|m| m.kind == Kind::Horse && m.temper == 5));
+    }
+
+    #[test]
+    fn spawned_chunks_and_shulkers_survive_a_restart() {
+        let _serial = SERIAL.lock();
+        crate::blocks::init();
+        let server = Server::new();
+        assert!(server.mobs.first_end_roll(3, -4));
+        assert!(!server.mobs.first_end_roll(3, -4), "only once");
+        server.mobs.rolled.lock().insert((7, 8));
+        server.mobs.spawn(&server, Kind::Shulker, (100.5, 70.0, 100.5));
+        let file = std::env::temp_dir().join(format!("rusted_rolled_{}.txt", std::process::id()));
+        server.mobs.save(&file, &HashMap::new()).unwrap();
+        let again = Mobs::default();
+        again.load(&file, &HashMap::new());
+        std::fs::remove_file(&file).ok();
+        assert!(!again.first_end_roll(3, -4), "end city shulkers don't spawn twice");
+        assert!(again.rolled.lock().contains(&(7, 8)), "animal chunks are remembered");
+        assert!(again.mobs.lock().values().any(|m| m.kind == Kind::Shulker), "shulkers are saved");
     }
 
     #[test]

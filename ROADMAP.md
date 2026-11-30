@@ -76,7 +76,7 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ✅ **0.7.2** Composters wait 20 ticks before turning ready; dispensers wear out flint and steel
 - ⏳ Redstone parts in unloaded chunks are found again on restart (scan on chunk load)
 - ⏳ Ticking areas (`/tickingarea`) that keep chunks running with no one near
-- ⏳ Chunks remember which mobs they already spawned, so a restart doesn't spawn them again
+- ✅ **0.7.3** Chunks remember which mobs they already spawned; shulkers are saved
 
 ### Items and combat
 - ✅ **0.7.1** Fishing treasure comes enchanted: bows, rods and enchanted books
