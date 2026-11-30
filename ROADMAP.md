@@ -170,7 +170,7 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Faster chunk generation, lighting and compression
 - ⏳ Plugins on a compiling engine (wasmtime) if they show up as a bottleneck
 - ⏳ Tick time budgets: the server stays at 20 TPS and sheds work instead of lagging
-- ⏳ Profiling built in: `/timings` showing what each tick spends its time on, per plugin too
+- ⏳ Profiling built in: `/timings` showing what each tick spends its time on, with CPU time per plugin
 
 ### Hosting
 - ⏳ Docker image and a docker-compose example
@@ -197,6 +197,10 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Freeze the plugin API: names and arguments only change in a major version
 - ⏳ Version numbers for the API, and the server refuses plugins built for an incompatible one
 - ⏳ Plugins can talk to each other (shared services, events between plugins)
+- ⏳ Hot reload: `/plugins reload` picks up changed `.wasm`, Lua and JS plugins without a restart
+- ⏳ An async task API: plugins run slow work (files, web requests, big calculations) off the tick and get the result back
+- ⏳ Type definitions for Lua and TypeScript, so editors autocomplete the plugin API
+- ⏳ A clear trust model in the docs: compiled-in Rust plugins can do anything, `.wasm`, Lua and JS plugins are sandboxed
 - ⏳ Inventories and chest menus from runtime, Lua and JavaScript plugins
 - ⏳ Mob queries and control from runtime plugins
 - ⏳ Lua with full string methods and patterns
