@@ -409,6 +409,9 @@ pub(crate) fn pop_unsupported(server: &players::Server, id: i64, p: (i32, i32, i
         todo.extend(redstone::DIRS.iter().map(|d| (q.0 + d.0, q.1 + d.1, q.2 + d.2)));
     }
     for (q, b) in physics::unsupported(&server.world, p) {
+        if let Some(framed) = crate::frames::take(q) {
+            server.entities.drop_item(server, framed.item, 1, (q.0 as f32 + 0.5, q.1 as f32 + 0.25, q.2 as f32 + 0.5));
+        }
         if game_rule_on(server, "doTileDrops", true) {
             for (item, count) in drops::drops(b, q, None) {
                 server.entities.drop_item(server, item, count, (q.0 as f32 + 0.5, q.1 as f32 + 0.25, q.2 as f32 + 0.5));

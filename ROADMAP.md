@@ -66,7 +66,8 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 
 ### Blocks and the world
 - ⏳ Block entities everywhere they're still missing: spawners placed by structures, banners, brewing stands in structures, loot containers in every structure
-- ⏳ Wall torches, signs, ladders, buttons and other attached blocks pop off when their support goes (only floor support is checked now)
+- ✅ **0.7.0** Attached blocks pop off when their support goes: frames, lanterns, hanging plants, amethyst, bells, coral, candles and more
+- ⏳ Wall-mounted bells and hanging signs, coral wall fans, cocoa, vines, glow lichen and tripwire hooks popping off too
 - ⏳ Per-face solidity (stairs, slabs and fences hold the right things on the right faces)
 - ⏳ Lava from structures spreads like PNX
 - ⏳ Springs in `/mv` worlds and far-off springs flow without being touched first

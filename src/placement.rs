@@ -200,6 +200,15 @@ pub fn orient(block: i32, click: &Click) -> Vec<((i32, i32, i32), i32)> {
         let half = if top_half { "top" } else { "bottom" };
         b = with(b, &[("minecraft:vertical_half", State::Str(half.into()))]);
     }
+    if has_state(b, "hanging") && !bname.ends_with("hanging_sign") {
+        // Lanterns, dripstone and propagules hang when placed on a block's underside.
+        b = with(b, &[("hanging", State::Bool(click.face == 0))]);
+    }
+    if has_state(b, "minecraft:block_face") && bname.contains("amethyst") {
+        // Amethyst buds and clusters grow out of the clicked face.
+        let f = ["down", "up", "north", "south", "west", "east"][click.face.min(5) as usize];
+        b = with(b, &[("minecraft:block_face", State::Str(f.into()))]);
+    }
     if has_state(b, "torch_facing_direction") {
         let dir = match click.face {
             1 => "top",
@@ -330,6 +339,14 @@ mod tests {
         assert!(orient(torch, &click(0, 0.0, 0.0)).is_empty());
         let wall = orient(torch, &click(3, 0.5, 0.0))[0].1;
         assert_eq!(state(wall, "torch_facing_direction"), Some(&State::Str("south".into())));
+    }
+
+    #[test]
+    fn lanterns_hang_and_amethyst_grows_out_of_the_face() {
+        let one = |n: &str, face| orient(id_of(&format!("minecraft:{n}")), &click(face, 0.5, 0.0))[0].1;
+        assert_eq!(state(one("lantern", 0), "hanging"), Some(&State::Bool(true)), "under a block");
+        assert_eq!(state(one("lantern", 1), "hanging"), Some(&State::Bool(false)), "on top");
+        assert_eq!(state(one("amethyst_cluster", 5), "minecraft:block_face"), Some(&State::Str("east".into())));
     }
 
     #[test]

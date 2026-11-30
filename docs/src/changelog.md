@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+**Blocks fall off when what holds them goes**
+- Item frames pop off with their item when the wall behind them breaks.
+- Lanterns, pointed dripstone and mangrove propagules hanging from a block fall when it goes. So do weeping vines, cave vines, hanging roots, spore blossoms and pale hanging moss.
+- Amethyst buds and clusters, standing and hanging bells, coral, sea pickles, seagrass, kelp, bamboo, candles, Nether fungi and roots, and the newer plants (leaf litter, wildflowers, bushes, eyeblossoms, dry grass, pitcher plants) pop too.
+- Lanterns placed under a block now hang instead of standing upside down, and amethyst grows out of the face you clicked.
+
 ## 0.6.22
 
 **Shields work like vanilla**

@@ -46,16 +46,20 @@ pub fn interact(world: &World, (x, y, z): (i32, i32, i32)) -> Option<Interaction
 }
 
 /// Blocks that break when the block under them goes (from PNX canPlaceOn/onUpdate).
-/// TODO: only checks floor support, wall torches, signs and ladders don't pop yet.
 fn needs_floor(n: &str) -> bool {
     let n = n.trim_start_matches("minecraft:");
     matches!(n, "wheat" | "carrots" | "potatoes" | "beetroot" | "pumpkin_stem" | "melon_stem" | "reeds" | "cactus" | "sweet_berry_bush"
         | "nether_wart" | "short_grass" | "tall_grass" | "fern" | "large_fern" | "deadbush" | "dandelion" | "poppy" | "blue_orchid" | "allium"
         | "azure_bluet" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "torchflower" | "wither_rose" | "sunflower" | "lilac"
         | "rose_bush" | "peony" | "brown_mushroom" | "red_mushroom" | "redstone_wire" | "rail" | "golden_rail" | "detector_rail"
-        | "activator_rail" | "snow_layer" | "standing_sign" | "standing_banner" | "flower_pot" | "pink_petals")
+        | "activator_rail" | "snow_layer" | "standing_sign" | "standing_banner" | "flower_pot" | "pink_petals"
+        | "sea_pickle" | "seagrass" | "kelp" | "bamboo" | "bamboo_sapling" | "twisting_vines" | "crimson_fungus" | "warped_fungus"
+        | "crimson_roots" | "warped_roots" | "nether_sprouts" | "leaf_litter" | "wildflowers" | "short_dry_grass" | "tall_dry_grass"
+        | "bush" | "firefly_bush" | "cactus_flower" | "open_eyeblossom" | "closed_eyeblossom" | "torchflower_crop" | "pitcher_crop"
+        | "pitcher_plant" | "azalea" | "flowering_azalea")
         || n.ends_with("_sapling") || n.ends_with("_carpet") || n.ends_with("pressure_plate") || n.ends_with("_tulip")
-        || n.ends_with("_standing_sign") || n.ends_with("_door") || n == "wooden_door"
+        || n.ends_with("_standing_sign") || n.ends_with("_door") || n == "wooden_door" || n.ends_with("candle")
+        || n.ends_with("_coral") || n.ends_with("_coral_fan")
 }
 
 /// Offset to the block holding `b` up (PNX canPlaceOn/onUpdate).
@@ -102,7 +106,43 @@ fn attached_to(b: i32) -> Option<(i32, i32, i32)> {
     if short == "ladder" || short.ends_with("wall_sign") || short == "wall_banner" {
         return wall(int("facing_direction"));
     }
-    if short.ends_with("_button") {
+    // Hanging from the block above (PNX BlockHangingRoots, BlockCaveVines, BlockSporeBlossom...).
+    if matches!(short, "weeping_vines" | "hanging_roots" | "spore_blossom" | "pale_hanging_moss") || short.starts_with("cave_vines") {
+        return Some((0, 1, 0));
+    }
+    // Lanterns, pointed dripstone, mangrove propagules and hanging signs hang or stand.
+    if let Some(State::Bool(hanging)) = state(b, "hanging") {
+        if *hanging {
+            return Some((0, 1, 0));
+        }
+        if short.ends_with("hanging_sign") {
+            return None; // shortcut: wall-mounted hanging signs don't pop; needs their attached side.
+        }
+        return Some((0, -1, 0));
+    }
+    if short == "bell" {
+        return match state(b, "attachment") {
+            Some(State::Str(a)) if a == "standing" => Some((0, -1, 0)),
+            Some(State::Str(a)) if a == "hanging" => Some((0, 1, 0)),
+            _ => None, // shortcut: wall bells don't pop; needs the side from "direction".
+        };
+    }
+    // Amethyst grows out of the face it names, so its support is the other way.
+    if short.contains("amethyst_bud") || short == "amethyst_cluster" {
+        return match state(b, "minecraft:block_face") {
+            Some(State::Str(f)) => Some(match f.as_str() {
+                "up" => (0, -1, 0),
+                "down" => (0, 1, 0),
+                "north" => (0, 0, 1),
+                "south" => (0, 0, -1),
+                "west" => (1, 0, 0),
+                _ => (-1, 0, 0),
+            }),
+            _ => None,
+        };
+    }
+    // Buttons and item frames sit on the clicked face (placement.rs).
+    if short.ends_with("_button") || short == "frame" || short == "glow_frame" {
         return match int("facing_direction") {
             0 => Some((0, 1, 0)),
             1 => Some((0, -1, 0)),
@@ -290,6 +330,39 @@ mod tests {
         w.set(8, -60, 8, block("stone"));
         w.set(9, -60, 8, torch);
         assert_eq!(unsupported(&w, (8, -60, 8)), vec![((9, -60, 8), torch)]);
+    }
+
+    #[test]
+    fn hanging_wall_and_frame_blocks_pop() {
+        let w = World::default();
+        let on = |n: &str, k: &str, v: State| with(block(n), &[(k, v)]);
+        w.set(0, -50, 0, block("stone"));
+        // under the stone: a hanging lantern and cave vines; on top: a standing lantern
+        let hung = on("lantern", "hanging", State::Bool(true));
+        w.set(0, -51, 0, hung);
+        let standing = on("lantern", "hanging", State::Bool(false));
+        w.set(0, -49, 0, standing);
+        let mut got = unsupported(&w, (0, -50, 0));
+        got.sort();
+        assert_eq!(got, vec![((0, -51, 0), hung), ((0, -49, 0), standing)]);
+        // an item frame on the stone's south face (face 3) hangs on the stone
+        w.set(4, -50, 4, block("stone"));
+        let frame = on("frame", "facing_direction", State::Int(3));
+        w.set(4, -50, 5, frame);
+        assert_eq!(unsupported(&w, (4, -50, 4)), vec![((4, -50, 5), frame)]);
+        // amethyst growing east out of a block sits on that block's east side
+        w.set(8, -50, 8, block("budding_amethyst"));
+        let bud = on("amethyst_cluster", "minecraft:block_face", State::Str("east".into()));
+        w.set(9, -50, 8, bud);
+        assert_eq!(unsupported(&w, (8, -50, 8)), vec![((9, -50, 8), bud)]);
+        // vines hanging below vines all fall when the top goes
+        w.set(12, -50, 12, block("stone"));
+        w.set(12, -51, 12, block("weeping_vines"));
+        w.set(12, -52, 12, block("weeping_vines"));
+        assert_eq!(unsupported(&w, (12, -50, 12)).len(), 2);
+        // coral and candles stand on the floor
+        w.set(16, -50, 16, block("tube_coral"));
+        assert_eq!(unsupported(&w, (16, -51, 16)).len(), 1);
     }
 
     #[test]
