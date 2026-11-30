@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.22
+
+**Shields work like vanilla**
+- A raised shield only blocks hits from in front of you. Before, it blocked mobs and arrows from every side, even behind you.
+
 ## 0.6.21
 
 **Open the game's own screens from plugins**

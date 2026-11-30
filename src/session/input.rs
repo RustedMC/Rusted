@@ -115,7 +115,7 @@ impl Session {
         self.in_lava = body.ends_with("lava");
         self.in_fire = body == "minecraft:fire";
         if let Some(damage) = self.hp.on_move(pos.1 - 1.62, takes_damage, in_water) {
-            hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, damage, &mut self.inv, &self.effects, &self.mode).await;
+            hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, damage, &mut self.inv, &self.effects, &self.mode, true).await;
         }
         // PNX Entity.fall: landing on farmland from more than 0.75 blocks tramples it to dirt.
         if std::mem::take(&mut self.hp.landed) > 0.75 {

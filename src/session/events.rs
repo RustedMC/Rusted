@@ -179,10 +179,10 @@ impl Session {
             }
             if t.poison > 0.0 && self.hp.health > 1.0 && survival_like(&self.mode) {
                 let d = t.poison.min(self.hp.health - 1.0); // poison never kills
-                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Magic(d), &mut self.inv, &self.effects, &self.mode).await;
+                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Magic(d), &mut self.inv, &self.effects, &self.mode, true).await;
             }
             if t.wither > 0.0 && survival_like(&self.mode) {
-                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Wither(t.wither), &mut self.inv, &self.effects, &self.mode).await;
+                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Wither(t.wither), &mut self.inv, &self.effects, &self.mode, true).await;
             }
             if t.exhaustion > 0.0 && survival_like(&self.mode) && self.food.exhaust(t.exhaustion) {
                 let _ = self.conn.send(&[self.food.packet(self.id)]).await;
@@ -213,12 +213,12 @@ impl Session {
             }
             if self.air <= -20 {
                 self.air = 0;
-                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Drown, &mut self.inv, &self.effects, &self.mode).await;
+                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Drown, &mut self.inv, &self.effects, &self.mode, true).await;
             }
             if self.in_lava && !self.hp.dead {
-                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Lava(4.0), &mut self.inv, &self.effects, &self.mode).await;
+                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Lava(4.0), &mut self.inv, &self.effects, &self.mode, true).await;
             } else if self.in_fire && !self.hp.dead {
-                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Fire(1.0), &mut self.inv, &self.effects, &self.mode).await;
+                hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Fire(1.0), &mut self.inv, &self.effects, &self.mode, true).await;
             }
             // Burning: lava and fire leave you alight a while (vanilla 15 s / 8 s); water puts it out.
             let was = self.burning > 0;
@@ -237,7 +237,7 @@ impl Session {
             } else if self.burning > 0 {
                 self.burning -= 1;
                 if !self.in_lava && !self.in_fire {
-                    hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Fire(1.0), &mut self.inv, &self.effects, &self.mode).await;
+                    hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Fire(1.0), &mut self.inv, &self.effects, &self.mode, true).await;
                 }
             }
             if was != (self.burning > 0) {
@@ -253,7 +253,7 @@ impl Session {
                 {
                     let _ = self.conn.send(&[spawn::health_packet(self.id, self.hp.health)]).await;
                 }
-                hunger::Step::Starve => hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Starve, &mut self.inv, &self.effects, &self.mode).await,
+                hunger::Step::Starve => hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, health::Damage::Starve, &mut self.inv, &self.effects, &self.mode, true).await,
                 _ => {}
             }
             if self.food.food as i32 != before.0 as i32
@@ -281,7 +281,9 @@ impl Session {
             }
             Ok(Event::Damage { to, damage, knock }) if to == self.id => {
                 if survival_like(&self.mode) && !self.hp.dead {
-                    hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, damage, &mut self.inv, &self.effects, &self.mode).await;
+                    let yaw = self.server.get(self.id).map_or(0.0, |me| me.rot.1);
+                    let front = shield_faces(yaw, knock);
+                    hurt(&mut self.conn, &self.server, self.id, &self.name, &mut self.hp, damage, &mut self.inv, &self.effects, &self.mode, front).await;
                     // Each netherite armour piece resists 10% of knockback (PNX knockBack).
                     let resist = (0..4).filter(|i| self.inv.held(inventory::ARMOR + i).and_then(|s| items::name_of(s.item.id)).is_some_and(|n| n.contains("netherite"))).count() as f32 * 0.1;
                     let mut knock = (knock.0 * (1.0 - resist), knock.1 * (1.0 - resist), knock.2 * (1.0 - resist));

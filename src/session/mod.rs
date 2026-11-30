@@ -38,7 +38,7 @@ pub(crate) async fn give_effect(conn: &mut dims::DimConn, server: &players::Serv
             hp.health = (hp.health + (4 << x.amplifier.min(5)) as f32).min(hp.max);
             let _ = conn.send(&[spawn::health_packet(id, hp.health)]).await;
         }
-        effects::INSTANT_DAMAGE => hurt(conn, server, id, name, hp, health::Damage::Magic((6 << x.amplifier.min(5)) as f32), inv, fx, mode).await,
+        effects::INSTANT_DAMAGE => hurt(conn, server, id, name, hp, health::Damage::Magic((6 << x.amplifier.min(5)) as f32), inv, fx, mode, true).await,
         effects::SATURATION => {
             food.eat((x.amplifier + 1) as f32, (x.amplifier + 1) as f32 * 2.0);
             let _ = conn.send(&[food.packet(id)]).await;
@@ -162,7 +162,15 @@ pub(crate) async fn swap_bucket(conn: &mut dims::DimConn, inv: &mut inventory::I
 }
 
 /// Health, red flash for everyone watching, and death if it kills.
-pub(crate) async fn hurt(conn: &mut dims::DimConn, server: &players::Server, id: i64, name: &str, hp: &mut health::Health, damage: health::Damage, inv: &mut inventory::Inventory, fx: &effects::Effects, mode: &GameType) {
+/// Whether a hit pushing the player along `knock` came from in front of where they look
+/// (`yaw` in degrees). A hit with no direction counts as from the front.
+pub(crate) fn shield_faces(yaw: f32, knock: (f32, f32, f32)) -> bool {
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    // Bedrock looks along (-sin, cos); knock points from the attacker to the player.
+    -sin * knock.0 + cos * knock.2 <= 0.0
+}
+
+pub(crate) async fn hurt(conn: &mut dims::DimConn, server: &players::Server, id: i64, name: &str, hp: &mut health::Health, damage: health::Damage, inv: &mut inventory::Inventory, fx: &effects::Effects, mode: &GameType, front: bool) {
     // Creative and spectator players only die to /kill and the void, as in vanilla.
     if !survival_like(mode) && !matches!(damage, health::Damage::Kill | health::Damage::Void) {
         return;
@@ -187,8 +195,9 @@ pub(crate) async fn hurt(conn: &mut dims::DimConn, server: &players::Server, id:
         None => damage,
     };
     // A raised shield stops mob hits and projectiles, and wears instead (1 + damage).
-    // shortcut: blocks from every side, vanilla only blocks hits from the front; needs the attacker's position in Damage.
+    // Only hits from the front (`front`, see shield_faces), like vanilla.
     if let D::Mob(d, _) | D::Shot(d, _) = damage
+        && front
         && let Some(slot) = inv.shield()
         && server.get(id).is_none_or(|me| server.plugins.shield_block(server, &me, d))
     {
@@ -357,4 +366,18 @@ pub(crate) async fn respawn(
     out.push(tp);
     let _ = conn.send(&out).await;
     server.moved(id, at, rot, head);
+}
+
+#[cfg(test)]
+mod shield_tests {
+    #[test]
+    fn shield_only_blocks_from_the_front() {
+        // Looking +z (yaw 0): a zombie in front at +z pushes the player toward -z.
+        assert!(super::shield_faces(0.0, (0.0, 0.3, -0.3)));
+        assert!(!super::shield_faces(0.0, (0.0, 0.3, 0.3)), "hit from behind");
+        // yaw 90 looks -x: an attacker at -x pushes the player toward +x.
+        assert!(super::shield_faces(90.0, (0.3, 0.3, 0.0)));
+        assert!(!super::shield_faces(90.0, (-0.3, 0.3, 0.0)), "hit from behind");
+        assert!(super::shield_faces(0.0, (0.0, 0.0, 0.0)), "no direction counts as front");
+    }
 }

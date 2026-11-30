@@ -65,6 +65,7 @@ See [PORTING.md](PORTING.md) for where each part of the PowerNukkitX port stands
 - ✅ **0.6.19** Lua and JavaScript plugins, as optional `.wasm` loaders
 - ✅ **0.6.20** Leaner download, sign writing for plugins
 - ✅ **0.6.21** Plugins can open profiles, the Marketplace, the Dressing Room, toasts and the sign editor
+- ✅ **0.6.22** Shields only block hits from the front, like vanilla
 
 ## 1.0: stable
 
