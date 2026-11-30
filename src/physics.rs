@@ -225,9 +225,15 @@ pub fn compost(b: i32, held: &str, roll: u32) -> Option<(i32, bool, bool)> {
     if chance == 0 || level >= 7 {
         return None;
     }
-    // TODO: vanilla waits 20 ticks before level 7 turns ready, we do it instantly
-    let next = if roll < chance { (level + 1).min(7) + i32::from(level + 1 == 7) } else { level };
+    // Level 7 turns ready (8) after 20 ticks: see `composter_ripen`.
+    let next = if roll < chance { level + 1 } else { level };
     Some((with(b, &[("composter_fill_level", State::Int(next))]), true, false))
+}
+
+/// A full composter (level 7) at this block turns ready (level 8), 20 ticks after filling (PNX
+/// BlockComposter). None if it's not a full composter any more.
+pub fn composter_ripen(b: i32) -> Option<i32> {
+    (name(b) == "minecraft:composter" && int_state(b, "composter_fill_level") == 7).then(|| with(b, &[("composter_fill_level", State::Int(8))]))
 }
 
 /// Cauldron + bucket (PNX BlockCauldron.onActivate). Full bucket fills it, empty bucket
@@ -380,7 +386,11 @@ mod tests {
             assert!(used && !out);
             c = n;
         }
+        assert_eq!(int_state(c, "composter_fill_level"), 7, "full, not ready yet");
+        assert!(compost(c, "minecraft:cake", 0).is_none(), "full ones take nothing more");
+        c = composter_ripen(c).unwrap();
         assert_eq!(int_state(c, "composter_fill_level"), 8, "ready");
+        assert!(composter_ripen(c).is_none());
         assert!(compost(c, "minecraft:cake", 0).unwrap().2, "gives bone meal");
         assert!(compost(block("composter"), "minecraft:stone", 0).is_none());
 

@@ -359,6 +359,18 @@ impl Session {
             };
             if let Some(o) = useblock::use_block(&self.server.world, (p.x, p.y, p.z), &ctx) {
                 apply_use(&self.server, self.id, (p.x, p.y, p.z), &o);
+                if clicked_name == "minecraft:composter" && o.changes.iter().any(|&(_, b)| physics::composter_ripen(b).is_some()) {
+                    // Turns ready 20 ticks (1 s) after it fills, like vanilla.
+                    let (server, id, at) = (self.server.clone(), self.id, (p.x, p.y, p.z));
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        if let Some(ready) = physics::composter_ripen(server.world.get(at.0, at.1, at.2)) {
+                            server.set_block_quiet(id, at.0, at.1, at.2, ready);
+                            let c = (at.0 as f32 + 0.5, at.1 as f32 + 0.5, at.2 as f32 + 0.5);
+                            let _ = server.events.send(Event::Relay { from: 0, packet: Box::new(play_sound("block.composter.ready", c)) });
+                        }
+                    });
+                }
                 if clicked_name == "minecraft:end_portal_frame"
                     && let Some(portal) = portal::light_end(&self.server.world, (p.x, p.y, p.z))
                     && self.server.get(self.id).is_none_or(|me| self.server.plugins.portal_create(&self.server, &me, "end"))

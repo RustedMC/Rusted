@@ -279,7 +279,7 @@ pub fn use_block(world: &World, p: (i32, i32, i32), c: &Ctx) -> Option<Outcome> 
         let s = if out {
             "block.composter.empty"
         } else if int(next, "composter_fill_level") > level {
-            if int(next, "composter_fill_level") >= 7 { "block.composter.ready" } else { "block.composter.fill_success" }
+            "block.composter.fill_success"
         } else {
             "block.composter.fill"
         };

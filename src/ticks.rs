@@ -324,7 +324,16 @@ pub(crate) fn dispense(server: &players::Server, p: (i32, i32, i32)) {
                 growth::FIRES.lock().push(front);
             }
             if name == "minecraft:flint_and_steel" {
-                back(name); // TODO: dispensers should wear out flint and steel
+                // Wears one use like in a hand (Unbreaking helps); a worn-out one is gone.
+                let mut it = st.item.clone();
+                let lvl = crate::enchant::level(&it.user_data_buffer, crate::enchant::UNBREAKING);
+                let worn = items::damage(&it) + i32::from(crate::enchant::wears(lvl, false, (roll % 1000) as f32 / 1000.0));
+                if items::max_durability(name).is_some_and(|max| worn < max) {
+                    items::set_damage(&mut it, worn);
+                    server.containers.put_one(&server.world, p, &inventory::Stack { item: it, count: 1, net_id: 0 });
+                } else {
+                    let _ = server.events.send(players::Event::Relay { from: 0, packet: Box::new(crate::packets::play_sound("random.break", at)) });
+                }
             }
         }
         "minecraft:bone_meal" => {
@@ -476,6 +485,26 @@ pub(crate) fn fire_ticks(server: &players::Server, rng: &mut u64) {
 #[cfg(test)]
 mod crafter_tests {
     use super::*;
+
+    #[test]
+    fn dispenser_wears_out_flint_and_steel() {
+        let server = players::Server::new();
+        let d = blocks::with(blocks::any_state("minecraft:dispenser").unwrap(), &[("facing_direction", blocks::State::Int(1))]);
+        let at = (9, -60, 9);
+        server.world.set(at.0, at.1, at.2, d);
+        let mut flint = items::item_by_name("minecraft:flint_and_steel").unwrap();
+        let max = items::max_durability("minecraft:flint_and_steel").unwrap();
+        items::set_damage(&mut flint, max - 2);
+        let mut slots = vec![None; crate::inventory::CHEST_SLOTS];
+        slots[0] = Some(crate::inventory::Stack { item: flint, count: 1, net_id: 0 });
+        server.containers.put(at, slots);
+        dispense(&server, at);
+        let back = server.containers.get(at).into_iter().flatten().next().expect("still there, one use left");
+        assert_eq!(items::damage(&back.item), max - 1);
+        server.world.set(9, -59, 9, world::AIR); // put the fire out
+        dispense(&server, at);
+        assert!(server.containers.get(at).iter().all(Option::is_none), "used up");
+    }
 
     #[test]
     fn pulsed_crafter_crafts_into_the_chest_in_front() {

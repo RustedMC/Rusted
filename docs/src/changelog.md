@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2
+
+**Composters and dispensers like vanilla**
+- A full composter waits a second before it turns ready, then plays the ready sound, like vanilla.
+- Dispensers wear out flint and steel, one use per fire (Unbreaking helps). Before, it lasted forever.
+
 ## 0.7.1
 
 **Fishing treasure comes enchanted**
