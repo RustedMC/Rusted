@@ -128,7 +128,7 @@ impl Session {
                 return;
             }
             if let Some((item, from, xp)) = crate::fishing::reel(&self.server, self.id)
-                && let Some(it) = items::item_by_name(item)
+                && let Some(it) = crate::fishing::catch_item(item, crate::fishing::now() ^ self.id as u64)
                 && self.server.plugins.fish(&self.server, &me, item)
             {
                 // The catch flies out of the water at you (PNX reelLine).

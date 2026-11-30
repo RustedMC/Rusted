@@ -52,7 +52,7 @@ fn rng(seed: u64) -> impl FnMut(u32) -> u32 {
     }
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
 }
 
@@ -116,6 +116,18 @@ pub fn reel(server: &Server, player: i64) -> Option<(&'static str, (f32, f32, f3
     Some((item, hook.pos, 1 + roll(3) as i32))
 }
 
+/// The caught item. Treasure bows, rods and books come enchanted as if at level 30 on a table
+/// (vanilla fishing loot: enchant_with_levels 30, so books become enchanted books).
+/// shortcut: uses the table's pool, so no treasure enchantments (mending, frost walker) yet.
+pub fn catch_item(name: &str, seed: u64) -> Option<bedrock::protocol::v2168::types::NetworkItemStackDescriptorV2> {
+    let item = crate::items::item_by_name(name)?;
+    if !matches!(name, "minecraft:bow" | "minecraft:fishing_rod" | "minecraft:book") {
+        return Some(item);
+    }
+    let top = crate::tables::offers(&item, 15, seed | 1).pop();
+    Some(top.map_or(item.clone(), |o| crate::tables::enchanted(&item, &o)))
+}
+
 /// The motion that throws a caught item from `from` to the player at `to` (PNX reelLine).
 pub fn fling(from: (f32, f32, f32), to: (f32, f32, f32)) -> (f32, f32, f32) {
     let d = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2) + (to.2 - from.2).powi(2)).sqrt();
@@ -147,7 +159,6 @@ fn catch(luck: i16, roll: &mut impl FnMut(u32) -> u32) -> &'static str {
     let (junk, treasure) = (100 - 25 * l, 50 + 21 * l); // out of 1000
     let r = roll(1000);
     if r < treasure {
-        // shortcut: the enchanted book is a plain book and bows/rods come unenchanted; add enchanting once loot can roll enchantments.
         pick(&[("minecraft:bow", 1), ("minecraft:book", 1), ("minecraft:fishing_rod", 1), ("minecraft:name_tag", 1), ("minecraft:nautilus_shell", 1), ("minecraft:saddle", 1)], roll)
     } else if r < treasure + junk {
         pick(&[
@@ -269,6 +280,20 @@ fn move_packet(id: i64, pos: (f32, f32, f32)) -> Protocol {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn treasure_comes_enchanted() {
+        crate::blocks::init();
+        for (n, out) in [("minecraft:bow", "minecraft:bow"), ("minecraft:fishing_rod", "minecraft:fishing_rod"), ("minecraft:book", "minecraft:enchanted_book")] {
+            for seed in [1u64, 99, 123_456] {
+                let it = catch_item(n, seed).unwrap();
+                assert_eq!(crate::items::name_of(it.id), Some(out));
+                assert!(!crate::itemdata::ItemData::read(&it.user_data_buffer).enchants().is_empty(), "{n} seed {seed}");
+            }
+        }
+        let fish = catch_item("minecraft:cod", 5).unwrap();
+        assert!(crate::itemdata::ItemData::read(&fish.user_data_buffer).enchants().is_empty());
+    }
 
     #[test]
     fn catches_are_real_items_and_luck_helps() {

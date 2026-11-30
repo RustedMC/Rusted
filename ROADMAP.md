@@ -80,7 +80,8 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ⏳ Chunks remember which mobs they already spawned, so a restart doesn't spawn them again
 
 ### Items and combat
-- ⏳ Loot rolls enchantments: enchanted fishing rods, bows and books from fishing and chests
+- ✅ **0.7.1** Fishing treasure comes enchanted: bows, rods and enchanted books
+- ⏳ Treasure enchantments (Mending, Frost Walker) in fishing loot
 - ⏳ Tipped arrows and potions with effects in loot
 - ⏳ Explorer maps point at a real structure
 - ⏳ Armor stands take the piece you click on, not hand-then-head order

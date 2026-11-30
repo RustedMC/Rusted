@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+**Fishing treasure comes enchanted**
+- Bows and fishing rods you fish up are enchanted, and books come out as enchanted books, as if enchanted at level 30 (like vanilla).
+
 ## 0.7.0
 
 **Blocks fall off when what holds them goes**
