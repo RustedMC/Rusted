@@ -38,9 +38,9 @@ TEST-LIST.md
 # Resource packs on this server
 /resource_packs/
 crash-reports/
-!examples/**/manifest.json
+!docs/examples/**/manifest.json
 
 # Runtime plugins on this server, and plugin build output
 /plugins/
-/sdk/*/target/
-/examples/*/target/
+/docs/sdk/*/target/
+/docs/examples/*/target/

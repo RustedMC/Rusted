@@ -16,7 +16,7 @@ You need Rust and the WebAssembly target:
 rustup target add wasm32-unknown-unknown
 ```
 
-Start from `examples/wasm-hello` in the Rusted repo, which uses the `sdk/rusted-plugin` library:
+Start from `docs/examples/wasm-hello` in the Rusted repo, which uses the `docs/sdk/rusted-plugin` library:
 
 ```rust
 use rusted_plugin::{Event, plugin};
@@ -316,7 +316,7 @@ Events whose last field is a value to change (`damage_modify`, `block_drops`, `m
 | `get_data(key)` / `set_data(key, value)` | the plugin's own saved data, kept in `plugins/<name>.data.json` (up to 1 MB) |
 
 Actions happen right after your event handler returns, in order. Queries answer straight away.
-The example plugin in `examples/wasm-hello` uses most of these: a once-per-player `/kit`, a
+The example plugin in `docs/examples/wasm-hello` uses most of these: a once-per-player `/kit`, a
 join counter in saved data and a welcome title.
 
 ## Lua and JavaScript
@@ -356,4 +356,4 @@ JavaScript (`js.wasm`, 6.5 MB, the [Boa](https://boajs.dev) engine) has the full
 language. For speed-critical plugins, write them in Rust.
 
 Build them yourself with `cargo build --release --target wasm32-unknown-unknown` in
-`examples/lua` or `examples/js`.
+`docs/examples/lua` or `docs/examples/js`.

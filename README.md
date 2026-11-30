@@ -166,7 +166,7 @@ and see the [plugin docs](https://rustedmc.github.io/Rusted/plugins/first-plugin
 
 **Runtime plugins** need no rebuild: drop a `.wasm` file into `plugins/` and restart. They run
 sandboxed, so a bad plugin can't take the server down. See [runtime plugins](https://rustedmc.github.io/Rusted/plugins/runtime.html)
-and [`examples/wasm-hello`](examples/wasm-hello).
+and [`docs/examples/wasm-hello`](docs/examples/wasm-hello).
 
 **Lua and JavaScript, too.** Don't know Rust? Drop the optional `lua.wasm` or `js.wasm` into
 `plugins/` and write plugins as plain scripts in `plugins/lua/` or `plugins/js/`. Same events,

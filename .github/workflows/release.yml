@@ -53,7 +53,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - run: |
-          for p in lua js; do (cd examples/$p && cargo build --release --locked --target wasm32-unknown-unknown); cp examples/$p/target/wasm32-unknown-unknown/release/$p.wasm .; done
+          for p in lua js; do (cd docs/examples/$p && cargo build --release --locked --target wasm32-unknown-unknown); cp docs/examples/$p/target/wasm32-unknown-unknown/release/$p.wasm .; done
       - uses: actions/upload-artifact@v4
         with:
           name: scripting

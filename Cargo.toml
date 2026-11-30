@@ -8,7 +8,7 @@ authors = ["SXCULPZ", "Claude"]
 description = "A fast Minecraft: Bedrock Edition server written in Rust"
 
 [features]
-# Example custom block, items and mob (see examples/custom-content).
+# Example custom block, items and mob (see docs/examples/custom-content).
 example = []
 
 [dependencies]

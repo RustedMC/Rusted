@@ -1,5 +1,5 @@
 //! Example custom content (build with `cargo build --release --features example`). Pair it
-//! with the resource pack in examples/custom-content/pack: copy that folder into
+//! with the resource pack in docs/examples/custom-content/pack: copy that folder into
 //! resource_packs/. Then try /give @s example:ruby_sword, example:ruby_block, and
 //! /summon example:goblin.
 

@@ -1,6 +1,6 @@
 //! Runtime plugins: every `plugins/*.wasm` file loads at start-up and gets events, sandboxed.
 //!
-//! The plugin side (see `sdk/rusted-plugin`) exports `memory`, `rusted_alloc(len) -> ptr`,
+//! The plugin side (see `docs/sdk/rusted-plugin`) exports `memory`, `rusted_alloc(len) -> ptr`,
 //! optionally `rusted_init()`, and `rusted_event(ptr, len) -> i32`, which gets one event as JSON
 //! and returns 1 to let it happen or 0 to cancel it. It can call back into these imports
 //! (module "rusted"), all taking UTF-8 strings as (ptr, len):
@@ -1494,11 +1494,11 @@ mod tests {
         let _ = std::fs::remove_file(data_path(&name));
     }
 
-    /// The example plugin, built for real (examples/wasm-hello), uses the new host calls.
+    /// The example plugin, built for real (docs/examples/wasm-hello), uses the new host calls.
     /// Skipped when it hasn't been built.
     #[test]
     fn example_plugin_gives_a_kit_once() {
-        let Ok(bytes) = std::fs::read("examples/wasm-hello/target/wasm32-unknown-unknown/release/hello.wasm") else { return };
+        let Ok(bytes) = std::fs::read("docs/examples/wasm-hello/target/wasm32-unknown-unknown/release/hello.wasm") else { return };
         crate::blocks::init();
         let name = format!("hello_test_{}", std::process::id());
         let p = load(&name, &bytes).expect("the example loads");
@@ -1512,7 +1512,7 @@ mod tests {
 
     #[test]
     fn lua_loader_runs_scripts() {
-        let Ok(bytes) = std::fs::read("examples/lua/target/wasm32-unknown-unknown/release/lua.wasm") else { return };
+        let Ok(bytes) = std::fs::read("docs/examples/lua/target/wasm32-unknown-unknown/release/lua.wasm") else { return };
         let name = format!("lua_test_{}", std::process::id());
         let dir = std::path::Path::new("plugins").join(&name);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1535,7 +1535,7 @@ mod tests {
 
     #[test]
     fn js_loader_runs_scripts() {
-        let Ok(bytes) = std::fs::read("examples/js/target/wasm32-unknown-unknown/release/js.wasm") else { return };
+        let Ok(bytes) = std::fs::read("docs/examples/js/target/wasm32-unknown-unknown/release/js.wasm") else { return };
         let name = format!("js_test_{}", std::process::id());
         let dir = std::path::Path::new("plugins").join(&name);
         std::fs::create_dir_all(&dir).unwrap();

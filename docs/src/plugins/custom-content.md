@@ -3,13 +3,13 @@
 Plugins can add new blocks, items and mobs, with no behavior pack. The server defines
 how they work and a resource pack gives them their look. A full working example is in
 [`src/example_plugin.rs`](https://github.com/RustedMC/Rusted/blob/main/src/example_plugin.rs)
-with its pack in [`examples/custom-content/pack`](https://github.com/RustedMC/Rusted/tree/main/examples/custom-content/pack).
+with its pack in [`docs/examples/custom-content/pack`](https://github.com/RustedMC/Rusted/tree/main/docs/examples/custom-content/pack).
 
 Try it:
 
 ```sh
 cargo build --release --features example
-cp -r examples/custom-content/pack resource_packs/example-content
+cp -r docs/examples/custom-content/pack resource_packs/example-content
 ```
 
 Then in game: `/give @s example:ruby_sword`, `/give @s example:ruby_block`, `/summon example:goblin`.
@@ -69,7 +69,7 @@ fn custom_items(&self) -> Vec<custom::Item> {
 | `extra` | Any other Bedrock item component, sent as-is (cooldown, throwable...) |
 
 Armor that shows on the player needs an attachable in the pack. See
-`examples/custom-content/pack/attachables/ruby_helmet.json`.
+`docs/examples/custom-content/pack/attachables/ruby_helmet.json`.
 
 ## Mobs
 
