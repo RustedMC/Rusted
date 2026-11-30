@@ -93,9 +93,23 @@ fn read(id: i32) -> Option<(Kind, Level)> {
 /// Generated lava and water springs waiting for their first update.
 static SPRINGS: Mutex<Vec<(i32, i32, i32)>> = Mutex::new(Vec::new());
 
-/// The world generator placed a spring at `p`: it starts flowing on the next fluid tick.
+thread_local! {
+    /// Stored y of the world being generated on this thread (0 for the main overworld).
+    static SPRING_BASE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
+/// The world generator placed a spring at `p` (generator y): it starts flowing on the next
+/// fluid tick.
 pub fn spring(p: (i32, i32, i32)) {
-    SPRINGS.lock().push(p);
+    SPRINGS.lock().push((p.0, p.1 + SPRING_BASE.get(), p.2));
+}
+
+/// Runs `f` (a chunk generation) with springs going into the world whose y 0 is stored at `base`.
+pub fn with_spring_base<T>(base: i32, f: impl FnOnce() -> T) -> T {
+    let old = SPRING_BASE.replace(base);
+    let out = f();
+    SPRING_BASE.set(old);
+    out
 }
 
 /// Water or lava, flowing or still.
@@ -327,6 +341,16 @@ mod tests {
             }
         }
         panic!("fluids never settled");
+    }
+
+    #[test]
+    fn springs_land_in_the_world_being_generated() {
+        let base = crate::dims::base(crate::dims::FIRST_EXTRA);
+        with_spring_base(base, || spring((1, 10, 777_001)));
+        spring((1, 10, 777_002));
+        let s = SPRINGS.lock();
+        assert!(s.contains(&(1, 10 + base, 777_001)), "an /mv world's spring sits at its own height");
+        assert!(s.contains(&(1, 10, 777_002)), "the main overworld is unchanged");
     }
 
     #[test]

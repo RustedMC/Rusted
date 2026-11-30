@@ -43,7 +43,6 @@ fn place(r: &mut Region, ctx: &mut Ctx, count: i32, lava: bool) {
         if can_place(r, x, y, z) {
             r.set(x, y, z, fluid);
             // Flows once the chunk is in the world (PNX schedules a block update).
-            // shortcut: assumes the main overworld (y base 0); springs in /mv worlds stay still until touched.
             crate::fluids::spring((x, y, z));
         }
     }

@@ -70,7 +70,8 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ⏳ Wall-mounted bells and hanging signs, coral wall fans, cocoa, vines, glow lichen and tripwire hooks popping off too
 - ⏳ Per-face solidity (stairs, slabs and fences hold the right things on the right faces)
 - ⏳ Lava from structures spreads like PNX
-- ⏳ Springs in `/mv` worlds and far-off springs flow without being touched first
+- ✅ **0.7.4** Springs in `/mv` worlds flow without being touched first
+- ⏳ Far-off springs (past 20,000 waiting) flow without being touched first
 - ⏳ Snow depth from biome snow noise, and snow and ice react to block light
 - ⏳ Sky light updated live everywhere (not only "open sky = 15 by day"), so spawning and growth match vanilla
 - ✅ **0.7.2** Composters wait 20 ticks before turning ready; dispensers wear out flint and steel

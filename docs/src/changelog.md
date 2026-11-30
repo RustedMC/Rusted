@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.4
+
+**Springs flow in every world**
+- Water and lava springs in worlds made with `/mv` now start flowing on their own, like in the main world. Before, they sat still until something touched them.
+
 ## 0.7.3
 
 **Mobs don't come back after a restart**

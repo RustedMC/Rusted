@@ -54,7 +54,8 @@ impl DimGen for FlatGen {
 }
 
 /// The vanilla generator with its own seed.
-struct Normal(Arc<crate::overworld::Overworld>);
+/// The generator and its dimension (springs need to know which world they're in).
+struct Normal(Arc<crate::overworld::Overworld>, u8);
 struct NormalCol(crate::overworld::Chunk);
 impl Column for NormalCol {
     fn get(&self, lx: i32, y: i32, lz: i32) -> i32 {
@@ -66,16 +67,16 @@ impl Column for NormalCol {
 }
 impl DimGen for Normal {
     fn column(&self, cx: i32, cz: i32) -> Arc<dyn Column> {
-        Arc::new(NormalCol(self.0.generate(cx, cz)))
+        Arc::new(NormalCol(crate::fluids::with_spring_base(crate::dims::base(self.1), || self.0.generate(cx, cz))))
     }
 }
 
-fn generator(kind: &str, seed: u64) -> Option<Box<dyn DimGen>> {
+fn generator(kind: &str, seed: u64, dim: u8) -> Option<Box<dyn DimGen>> {
     let b = |n: &str| crate::blocks::any_state(n).unwrap_or(crate::world::AIR);
     Some(match kind {
         "void" => Box::new(Void),
         "flat" => Box::new(FlatGen(Arc::new(Flat(vec![b("minecraft:bedrock"), b("minecraft:dirt"), b("minecraft:dirt"), b("minecraft:grass_block")])))),
-        "normal" => Box::new(Normal(Arc::new(crate::overworld::Overworld::new(seed)))),
+        "normal" => Box::new(Normal(Arc::new(crate::overworld::Overworld::new(seed)), dim)),
         _ => return None,
     })
 }
@@ -88,7 +89,7 @@ pub fn load(server: &Server) {
         let p: Vec<&str> = line.split_whitespace().collect();
         let [name, dim, kind, seed] = p.as_slice() else { continue };
         let (Ok(dim), Ok(seed)) = (dim.parse::<u8>(), seed.parse::<u64>()) else { continue };
-        if let Some(g) = generator(kind, seed) {
+        if let Some(g) = generator(kind, seed, dim) {
             server.world.set_dim(dim, g);
             list.push(Extra { name: name.to_string(), dim, kind: kind.to_string(), seed });
         }
@@ -163,7 +164,7 @@ pub fn command(server: &Server, sender: &str, args: &[&str]) -> String {
             let Some(dim) = (crate::dims::FIRST_EXTRA..crate::dims::FIRST_EXTRA + crate::dims::MAX_EXTRA).find(|d| !list.iter().any(|w| w.dim == *d)) else {
                 return format!("§cAt most {} extra worlds", crate::dims::MAX_EXTRA);
             };
-            let Some(g) = generator(kind, seed) else { return "§cType must be void, flat or normal".into() };
+            let Some(g) = generator(kind, seed, dim) else { return "§cType must be void, flat or normal".into() };
             server.world.set_dim(dim, g);
             list.push(Extra { name: name.to_string(), dim, kind: kind.to_string(), seed });
             save(&list);
