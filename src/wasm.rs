@@ -144,7 +144,8 @@ struct Guest {
 
 pub struct WasmPlugin {
     name: String,
-    commands: Vec<(&'static str, &'static str)>,
+    /// Behind a lock because a reload replaces them.
+    commands: Mutex<Vec<(&'static str, &'static str)>>,
     guest: Mutex<Guest>,
 }
 
@@ -300,6 +301,7 @@ pub fn load(name: &str, bytes: &[u8]) -> Result<WasmPlugin, String> {
         store.data_mut().initializing = false;
     }
     // The plugin trait wants commands for the server's whole life; there are at most 64 each.
+    // shortcut: every reload leaks these few strings again; make the trait return owned ones if that adds up.
     let commands = store.data().commands.iter().map(|(n, d)| (&*Box::leak(n.clone().into_boxed_str()), &*Box::leak(d.clone().into_boxed_str()))).collect();
     let early = std::mem::take(&mut store.data_mut().actions);
     for a in early {
@@ -307,7 +309,7 @@ pub fn load(name: &str, bytes: &[u8]) -> Result<WasmPlugin, String> {
             println!("[{name}] {s}");
         }
     }
-    Ok(WasmPlugin { name: name.to_string(), commands, guest: Mutex::new(Guest { store, instance, alloc, event, broken: false }) })
+    Ok(WasmPlugin { name: name.to_string(), commands: Mutex::new(commands), guest: Mutex::new(Guest { store, instance, alloc, event, broken: false }) })
 }
 
 /// Every `.wasm` file in `dir`, in name order. Bad files are reported and skipped.
@@ -320,7 +322,7 @@ pub fn load_dir(dir: &str) -> Vec<Box<dyn Plugin>> {
         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| load(&name, &b)) {
             Ok(pl) => {
-                println!("Loaded plugin {name} ({} commands)", pl.commands.len());
+                println!("Loaded plugin {name} ({} commands)", pl.commands.lock().len());
                 out.push(Box::new(pl));
             }
             Err(e) => println!("Plugin {}: {e}", p.display()),
@@ -448,6 +450,18 @@ impl WasmPlugin {
         (allowed, reply)
     }
 
+    /// Swaps in a fresh copy of the plugin. It's stopped first, so what it saves is there for the
+    /// new copy; if the new one doesn't load, the old one starts again and stays.
+    fn reload_with(&self, server: &Server, read: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<(), String> {
+        self.on_server_stop(server);
+        let result = read().and_then(|b| load(&self.name, &b)).map(|fresh| {
+            *self.commands.lock() = fresh.commands.into_inner();
+            *self.guest.lock() = fresh.guest.into_inner();
+        });
+        self.on_server_start(server);
+        result
+    }
+
     fn notify(&self, server: &Server, event: Value) {
         self.call(server, event);
     }
@@ -463,7 +477,12 @@ impl Plugin for WasmPlugin {
     }
 
     fn commands(&self) -> Vec<(&'static str, &'static str)> {
-        self.commands.clone()
+        self.commands.lock().clone()
+    }
+
+    fn reload(&self, server: &Server) -> Option<Result<(), String>> {
+        let file = std::path::Path::new("plugins").join(format!("{}.wasm", self.name));
+        Some(self.reload_with(server, || std::fs::read(&file).map_err(|e| e.to_string())))
     }
 
     fn on_command(&self, server: &Server, player: &PlayerInfo, name: &str, args: &[&str]) -> Option<String> {
@@ -1502,7 +1521,7 @@ mod tests {
         crate::blocks::init();
         let name = format!("hello_test_{}", std::process::id());
         let p = load(&name, &bytes).expect("the example loads");
-        assert!(p.commands.iter().any(|(c, _)| *c == "kit"));
+        assert!(p.commands().iter().any(|(c, _)| *c == "kit"));
         let server = Server::new();
         let me = crate::players::tests::sample(1);
         assert_eq!(p.on_command(&server, &me, "kit", &[]).as_deref(), Some("§aEnjoy your kit!"));
@@ -1525,12 +1544,37 @@ mod tests {
         .unwrap();
         let p = load(&name, &bytes).expect("the lua loader loads");
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(p.commands.iter().any(|(c, _)| *c == "greet"));
+        assert!(p.commands().iter().any(|(c, _)| *c == "greet"));
         let server = Server::new();
         let me = crate::players::tests::sample(1);
         assert_eq!(p.on_command(&server, &me, "greet", &["x".into()]).as_deref().map(|r| r.trim_end_matches(char::is_numeric).to_string()), Some("hi a ".into()));
         assert!(!p.on_chat(&server, &me, &mut "a bad word".into()));
         assert!(p.on_chat(&server, &me, &mut "fine".into()));
+    }
+
+    #[test]
+    fn reload_picks_up_changed_scripts_and_survives_a_bad_file() {
+        let Ok(bytes) = std::fs::read("docs/examples/lua/target/wasm32-unknown-unknown/release/lua.wasm") else { return };
+        let name = format!("reload_test_{}", std::process::id());
+        let dir = std::path::Path::new("plugins").join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Saves on stop and reads at load, so the order of a reload matters.
+        let script = |cmd: &str| format!(r#"local kept = get_data("kept"); on("server_stop", function(e) set_data("kept", "yes") end); command("{cmd}", "", function(e) reply("{cmd}" .. kept) end)"#);
+        std::fs::write(dir.join("a.lua"), script("one")).unwrap();
+        let p = load(&name, &bytes).unwrap();
+        let server = Server::new();
+        let me = crate::players::tests::sample(1);
+        assert_eq!(p.on_command(&server, &me, "one", &[]).as_deref(), Some("one"));
+        std::fs::write(dir.join("a.lua"), script("two")).unwrap();
+        let reloaded = p.reload_with(&server, || Ok(bytes.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(data_path(&name));
+        assert_eq!(reloaded, Ok(()));
+        assert_eq!(p.commands().iter().map(|c| c.0).collect::<Vec<_>>(), ["two"], "old command gone, new one there");
+        assert_eq!(p.on_command(&server, &me, "two", &[]).as_deref(), Some("twoyes"), "sees what the old copy saved");
+        assert!(p.reload_with(&server, || Ok(b"not wasm".to_vec())).is_err());
+        assert_eq!(p.on_command(&server, &me, "two", &[]).as_deref(), Some("twoyes"), "a bad file keeps the old copy");
+        let _ = std::fs::remove_file(data_path(&name));
     }
 
     #[test]
@@ -1548,7 +1592,7 @@ mod tests {
         .unwrap();
         let p = load(&name, &bytes).expect("the js loader loads");
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(p.commands.iter().any(|(c, _)| *c == "greet"));
+        assert!(p.commands().iter().any(|(c, _)| *c == "greet"));
         let server = Server::new();
         let me = crate::players::tests::sample(1);
         assert_eq!(p.on_command(&server, &me, "greet", &["x".into()]).as_deref().map(|r| r.trim_end_matches(char::is_numeric).to_string()), Some("hi a ".into()));
@@ -1559,7 +1603,7 @@ mod tests {
     #[test]
     fn loads_a_plugin_and_it_can_cancel() {
         let p = load("deny", DENY_ALL).expect("loads");
-        assert!(p.commands.is_empty());
+        assert!(p.commands().is_empty());
         let server = Server::new();
         assert!(!p.ask(&server, json!({ "event": "block_break" })), "the plugin said no");
         // every event reaches runtime plugins, not just the first few

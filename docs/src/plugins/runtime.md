@@ -319,6 +319,16 @@ Actions happen right after your event handler returns, in order. Queries answer 
 The example plugin in `docs/examples/wasm-hello` uses most of these: a once-per-player `/kit`, a
 join counter in saved data and a welcome title.
 
+## Reloading
+
+`/plugins reload` (or `/plugins reload <name>`) loads runtime plugins again without a restart,
+scripts in `plugins/lua/` and `plugins/js/` included. The old copy gets `server_stop` and the new
+one `server_start`, so save what you need with `set_data`: anything kept only in variables is
+lost. The name is the `.wasm` file's, so `/plugins reload lua` reloads all Lua scripts.
+
+Script errors are printed in the server console. A brand-new `.wasm` file, and Rust plugins
+compiled into the server, still need a restart.
+
 ## Lua and JavaScript
 
 Don't want to write Rust? Two optional plugins run scripts. They're ordinary `.wasm` plugins, so

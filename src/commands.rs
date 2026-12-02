@@ -469,7 +469,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("list", "Lists players on the server"),
     ("me", "Displays a message about yourself"),
     ("op", "Grants operator status to a player"),
-    ("plugins", "Gets a list of plugins running on the server"),
+    ("plugins", "Lists the plugins running on the server, or reloads them"),
     ("say", "Sends a message in the chat to other players"),
     ("seed", "Displays the world seed"),
     ("setworldspawn", "Sets the world spawn"),
@@ -883,6 +883,9 @@ pub fn run(server: &Server, sender: &str, args: &[&str]) -> Option<String> {
             let names = server.plugins.summaries();
             format!("Plugins ({}): {}", names.len(), names.iter().map(|n| format!("§a{n}§f")).collect::<Vec<_>>().join(", "))
         }
+        ["plugins" | "pl", "reload", ..] if !is_op(sender) => "§cYou do not have permission to use this command".into(),
+        ["plugins" | "pl", "reload"] => server.plugins.reload(server, None),
+        ["plugins" | "pl", "reload", name] => server.plugins.reload(server, Some(name)),
         ["version" | "ver" | "about"] => format!(
             "This server is running Rusted {VERSION} for Minecraft: Bedrock Edition v1.26.60, written in Rust"
         ),

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.7
+
+**Reload plugins without a restart**
+- `/plugins reload` loads every `.wasm`, Lua and JavaScript plugin again while players stay online. `/plugins reload <name>` does just one. Ops and the console only.
+- New and changed commands show up in chat right away. A plugin that was switched off after an error starts working again.
+- If a changed `.wasm` file doesn't load, the old plugin keeps running.
+
 ## 0.7.6
 
 **Fish up Mending**

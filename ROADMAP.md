@@ -176,7 +176,7 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 ### Hosting
 - ⏳ Docker image and a docker-compose example
 - ⏳ Prometheus metrics (players, TPS, tick times, RAM, chunks)
-- ⏳ Hot reload of `server.properties`, permissions and plugins without a restart
+- ⏳ Hot reload of `server.properties` and permissions without a restart
 - ⏳ Proxy support: WaterdogPE and other Bedrock proxies, with player IP forwarding
 - ⏳ Resource packs over a CDN URL instead of through the game connection
 - ⏳ ARM builds (Raspberry Pi, ARM VPS) and macOS builds
@@ -198,7 +198,8 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Freeze the plugin API: names and arguments only change in a major version
 - ⏳ Version numbers for the API, and the server refuses plugins built for an incompatible one
 - ⏳ Plugins can talk to each other (shared services, events between plugins)
-- ⏳ Hot reload: `/plugins reload` picks up changed `.wasm`, Lua and JS plugins without a restart
+- ✅ **0.7.7** Hot reload: `/plugins reload` picks up changed `.wasm`, Lua and JS plugins without a restart
+- ⏳ Hot reload also finds brand-new `.wasm` files
 - ⏳ An async task API: plugins run slow work (files, web requests, big calculations) off the tick and get the result back
 - ⏳ Type definitions for Lua and TypeScript, so editors autocomplete the plugin API
 - ⏳ A clear trust model in the docs: compiled-in Rust plugins can do anything, `.wasm`, Lua and JS plugins are sandboxed

@@ -1061,6 +1061,12 @@ pub trait Plugin: Send + Sync {
     /// Plugin `name` was loaded (every plugin hears about every plugin, itself included), at startup.
     fn on_plugin_enable(&self, _server: &Server, _name: &str) {}
 
+    /// `/plugins reload`: load yourself again from disk. None for plugins that can't (the ones
+    /// compiled into the server).
+    fn reload(&self, _server: &Server) -> Option<Result<(), String>> {
+        None
+    }
+
     /// Player is writing `text` on page `page` of a book and quill (or deleting or moving pages,
     /// with empty `text`). Return false to undo it.
     fn on_book_edit(&self, _server: &Server, _player: &PlayerInfo, _page: i32, _text: &str) -> bool {
@@ -2155,6 +2161,25 @@ impl Plugins {
 
     pub fn names(&self) -> Vec<String> {
         self.list.iter().map(|p| p.name().to_string()).collect()
+    }
+
+    /// Reloads `only`, or every plugin that can, and sends players the new command list.
+    pub fn reload(&self, s: &Server, only: Option<&str>) -> String {
+        let mut out = Vec::new();
+        for p in self.list.iter().filter(|p| only.is_none_or(|n| p.name().eq_ignore_ascii_case(n))) {
+            match p.reload(s) {
+                Some(Ok(())) => out.push(format!("§aReloaded {}", p.name())),
+                Some(Err(e)) => out.push(format!("§c{}: {e} (still running the old one)", p.name())),
+                None if only.is_some() => out.push(format!("§c{} is built into the server and can't be reloaded", p.name())),
+                None => {}
+            }
+        }
+        if out.is_empty() {
+            return "§cNo plugin to reload".into();
+        }
+        let _ = s.events.send(crate::players::Event::Relay { from: 0, packet: Box::new(crate::packets::available_commands(self)) });
+        out.join("
+")
     }
 
     /// `name v1.0.0` for `/pl`.
