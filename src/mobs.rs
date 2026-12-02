@@ -462,6 +462,8 @@ pub struct Mob {
 /// Weapon enchantment effects on a hit.
 #[derive(Clone, Copy, Default)]
 pub struct Hit {
+    /// By a creative player: an armor stand leaves no item (its gear still drops).
+    pub creative: bool,
     pub knockback: i16,
     /// 10 Hz ticks on fire.
     pub fire: u32,
@@ -1651,7 +1653,11 @@ impl Mobs {
         // 0.4). base is EntityDamageByEntityEvent's 0.3, Knockback adds 0.5 a level.
         // Horizontal is doubled since mobs tick at 10 Hz, not 20.
         let base = 0.3 + 0.5 * hit.knockback as f32;
-        m.vel = (m.vel.0 / 2.0 + dx / len * base * 2.0, (m.vel.1 / 2.0 + base).min(0.4), m.vel.2 / 2.0 + dz / len * base * 2.0);
+        // Armor stands don't move, turn red or cry out.
+        let stand = m.kind == Kind::ArmorStand;
+        if !stand {
+            m.vel = (m.vel.0 / 2.0 + dx / len * base * 2.0, (m.vel.1 / 2.0 + base).min(0.4), m.vel.2 / 2.0 + dz / len * base * 2.0);
+        }
         m.hurt_at = Some(std::time::Instant::now());
         m.fire = m.fire.max(hit.fire);
         if !m.kind.hostile() {
@@ -1659,11 +1665,20 @@ impl Mobs {
         }
         m.target = None;
         use bedrock::protocol::v975::enums::ActorEvent;
-        broadcast(server, event(id, ActorEvent::Hurt));
-        broadcast(server, mob_sound(if m.health <= 0.0 { "death" } else { "hurt" }, m.kind, m.pos, m.baby > 0));
+        if stand {
+            broadcast(server, crate::packets::play_sound(if m.health <= 0.0 { "mob.armor_stand.break" } else { "mob.armor_stand.hit" }, m.pos));
+        } else {
+            broadcast(server, event(id, ActorEvent::Hurt));
+            broadcast(server, mob_sound(if m.health <= 0.0 { "death" } else { "hurt" }, m.kind, m.pos, m.baby > 0));
+        }
         if m.health <= 0.0 {
             m.dying = 10;
-            broadcast(server, event(id, ActorEvent::Death));
+            if stand {
+                // Gone at once, without the red fall-over.
+                broadcast(server, Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+            } else {
+                broadcast(server, event(id, ActorEvent::Death));
+            }
             if m.kind == Kind::Wither {
                 for p in server.all() {
                     crate::ui::remove_boss_bar(server, p.id);
@@ -1714,7 +1729,7 @@ impl Mobs {
             // XP only for a player kill, as orbs at the body (vanilla), not straight into the bar.
             if attacker.is_some_and(|a| server.get(a).is_some()) && !baby {
                 let mut points = match kind {
-                    Kind::IronGolem | Kind::Villager | Kind::Boat | Kind::Minecart | Kind::ChestMinecart => 0,
+                    Kind::IronGolem | Kind::Villager | Kind::Boat | Kind::Minecart | Kind::ChestMinecart | Kind::TntMinecart | Kind::ArmorStand => 0,
                     k if k.hostile() => 5,
                     _ => 1 + (self.rand() % 3) as i32,
                 };
@@ -1727,7 +1742,7 @@ impl Mobs {
                 server.entities.drop_item(server, it, 1, (pos.0, pos.1 + 0.5, pos.2));
             }
             let mut drops = Vec::new();
-            for &(item, lo, hi) in kind.drops() {
+            for &(item, lo, hi) in if stand && hit.creative { &[] } else { kind.drops() } {
                 // Looting raises the most of each drop by its level (PNX `EntityLiving.getDrops`).
                 let hi = hi + hit.looting as i8;
                 let n = lo + (self.rand() % (hi - lo + 1) as u32) as i8;
@@ -3358,7 +3373,7 @@ impl Mobs {
         });
         drop(arrows);
         for (mid, dmg, from, by) in mob_hits {
-            let hit = Hit { knockback: by.punch, fire: if by.flame { 50 } else { 0 }, looting: 0 };
+            let hit = Hit { knockback: by.punch, fire: if by.flame { 50 } else { 0 }, looting: 0, creative: false };
             // Impaling: +2.5 a level against water mobs (tridents).
             // Below half health the wither's armor turns arrows away (vanilla second phase).
             if by.damage.is_none() && self.mobs.lock().get(&mid).is_some_and(|m| m.kind == Kind::Wither && m.health <= m.kind.max_health() / 2.0) {
@@ -4685,6 +4700,27 @@ mod tests {
         let back = again.mobs.lock();
         assert!(back.values().any(|m| m.kind == Kind::Pig && m.saddled));
         assert!(back.values().any(|m| m.kind == Kind::Horse && m.temper == 5));
+    }
+
+    #[test]
+    fn armor_stands_break_without_flinching() {
+        let _serial = SERIAL.lock();
+        crate::blocks::init();
+        let server = Server::new();
+        let id = server.mobs.spawn(&server, Kind::ArmorStand, (300.5, 70.0, 300.5));
+        let mut rx = server.events.subscribe();
+        server.mobs.hurt(&server, id, 1.0, (301.5, 70.0, 300.5), None);
+        assert_eq!(server.mobs.mobs.lock()[&id].vel, (0.0, 0.0, 0.0), "not knocked back");
+        server.mobs.mobs.lock().get_mut(&id).unwrap().hurt_at = None;
+        server.mobs.hurt(&server, id, 1.0, (301.5, 70.0, 300.5), None);
+        let mut gone = false;
+        while let Ok(e) = rx.try_recv() {
+            if let Event::Relay { packet, .. } = e {
+                assert!(!matches!(*packet, Protocol::ActorEventPacket(_)), "no red flash, no fall-over");
+                gone |= matches!(&*packet, Protocol::RemoveActorPacket(r) if r.target_actor_id.0 == id);
+            }
+        }
+        assert!(gone);
     }
 
     #[test]

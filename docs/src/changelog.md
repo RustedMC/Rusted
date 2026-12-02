@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.8
+
+**Blocks that dropped nothing**
+- Item frames, hoppers, brewing stands, flower pots, hanging signs, kelp, nether wart, campfires (charcoal), candle cakes and stems now drop in survival. Before, breaking them lost them.
+
+**Item frames and armor stands**
+- In survival, one hit takes the item out of a frame, and frames break in under half a second like vanilla.
+- Armor stands don't turn red, get knocked back or give XP, and they play their own sounds. Broken in creative, a stand leaves no item.
+- An empty-handed click on an armor stand always gives something back if it holds anything.
+
+**Plugins**
+- Lua and JavaScript plugins were switched off at random, because the time limit was too low for their memory clean-up and for big commands. The limit is 25 times higher.
+- Commands of a plugin that was switched off now say so, instead of doing nothing.
+
 ## 0.7.7
 
 **Reload plugins without a restart**

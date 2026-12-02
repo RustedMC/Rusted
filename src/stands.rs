@@ -67,7 +67,8 @@ pub fn swap(id: i64, held: Option<Stack>, y: f32) -> Option<Stack> {
             }
             None => {
                 let slot = slot_at(g, y);
-                g[slot].take()
+                // Nothing there: whatever else it has, so a click always gets something back.
+                g[slot].take().or_else(|| g.iter_mut().find_map(Option::take))
             }
         }
     })

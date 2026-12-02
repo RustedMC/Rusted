@@ -27,9 +27,9 @@ use serde_json::{Value, json};
 use wasmi::{Caller, Config, Engine, Extern, Instance, Linker, Module, Store, TypedFunc};
 
 /// Work one event may do before the plugin is stopped (about 10-50 ms of interpreted code).
-const FUEL_PER_CALL: u64 = 20_000_000;
+const FUEL_PER_CALL: u64 = 500_000_000;
 /// Start-up gets more.
-const FUEL_INIT: u64 = 200_000_000;
+const FUEL_INIT: u64 = 2_000_000_000;
 
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -487,6 +487,9 @@ impl Plugin for WasmPlugin {
 
     fn on_command(&self, server: &Server, player: &PlayerInfo, name: &str, args: &[&str]) -> Option<String> {
         let (_, reply) = self.call(server, json!({ "event": "command", "player": player_json(player), "command": name, "args": args }));
+        if reply.is_none() && self.guest.lock().broken {
+            return Some(format!("§cThe {} plugin was turned off after an error (see the server console). An op can run /plugins reload {}", self.name, self.name));
+        }
         Some(reply.unwrap_or_default())
     }
 

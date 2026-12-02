@@ -103,6 +103,15 @@ pub fn drops(block: i32, pos: (i32, i32, i32), held: Option<&str>) -> Vec<(Netwo
         "wheat" => {
             if entry_int(block, "growth") >= 7 { item("wheat", 1) } else { item("wheat_seeds", 1) }
         }
+        "campfire" => item("charcoal", 2),
+        "soul_campfire" => item("soul_soil", 1),
+        "nether_wart" => item("nether_wart", if entry_int(block, "age") >= 3 { 2 + (roll(pos, 13) % 3) as i8 } else { 1 }),
+        "sweet_berry_bush" => match entry_int(block, "growth") {
+            0 | 1 => None,
+            2 => item("sweet_berries", 1 + (roll(pos, 14) % 2) as i8),
+            _ => item("sweet_berries", 2 + (roll(pos, 14) % 2) as i8),
+        },
+        "cave_vines" => None,
         "carrots" => item("carrot", if entry_int(block, "growth") >= 7 { 2 + (roll(pos, 11) % 3) as i8 } else { 1 }),
         "potatoes" => item("potato", if entry_int(block, "growth") >= 7 { 2 + (roll(pos, 12) % 3) as i8 } else { 1 }),
         "beetroot" => {
@@ -165,6 +174,7 @@ pub fn break_ticks(block: i32, tool: Option<&str>, efficiency: i16, haste: Optio
         n if n.contains("carpet") => 0.1,
         n if n.contains("wool") => 0.8,
         "pumpkin" | "carved_pumpkin" | "lit_pumpkin" | "melon_block" => 1.0,
+        "frame" | "glow_frame" => 0.25,
         "snow" => 0.2,
         "snow_layer" => 0.1,
         n if crate::overworld::feature::blocks::is_plant(block) || n.contains("torch") || n.contains("sapling") || n == "redstone_wire" => 0.0,
@@ -235,6 +245,18 @@ mod tests {
         assert_eq!(name_of(&drops(diamond, (0, 0, 0), Some("minecraft:iron_pickaxe"))), ["minecraft:diamond"]);
         assert_eq!(name_of(&drops(crate::world::GRASS, (0, 0, 0), None)), ["minecraft:dirt"]);
         assert!(drops(crate::world::BEDROCK, (0, 0, 0), Some("minecraft:diamond_pickaxe")).is_empty());
+    }
+
+    #[test]
+    fn blocks_whose_item_is_a_plain_item_drop_it() {
+        for (n, item, count) in [
+            ("frame", "frame", 1), ("glow_frame", "glow_frame", 1), ("hopper", "hopper", 1), ("brewing_stand", "brewing_stand", 1), ("flower_pot", "flower_pot", 1),
+            ("oak_hanging_sign", "oak_hanging_sign", 1), ("kelp", "kelp", 1), ("nether_wart", "nether_wart", 1), ("campfire", "charcoal", 2), ("soul_campfire", "soul_soil", 1),
+            ("melon_stem", "melon_seeds", 1), ("red_candle_cake", "red_candle", 1), ("darkoak_wall_sign", "dark_oak_sign", 1),
+        ] {
+            let d = drops(crate::blocks::any_state(&format!("minecraft:{n}")).unwrap(), (0, 0, 0), Some("minecraft:diamond_pickaxe"));
+            assert_eq!(d.iter().map(|(i, c)| (crate::items::name_of(i.id).unwrap().to_string(), *c)).collect::<Vec<_>>(), [(format!("minecraft:{item}"), count)], "{n}");
+        }
     }
 
     #[test]

@@ -807,9 +807,8 @@ impl Session {
         }
     }
 
-    /// Breaks the block the player finished mining (or hit in creative), with drops, wear and
-    /// plugin checks; puts it back on their screen if it may not break.
-    pub(super) async fn destroy_block(&mut self, p: (i32, i32, i32)) {
+    /// Takes the item out of the frame at `p`. False if there's no frame with an item there.
+    async fn empty_frame(&mut self, p: (i32, i32, i32)) -> bool {
         // Hitting a frame that holds something takes the item out; the next hit breaks it.
         if crate::frames::is_frame(self.server.world.get(p.0, p.1, p.2))
             && let Some((item, _)) = crate::frames::get(p)
@@ -826,6 +825,15 @@ impl Session {
             }
             // the client thinks the frame broke: put it back on their screen
             let _ = self.conn.send(&[update_block(p.0, p.1, p.2, self.server.world.get(p.0, p.1, p.2)), crate::frames::data(p, blockops::glow_frame(&self.server.world, p))]).await;
+            return true;
+        }
+        false
+    }
+
+    /// Breaks the block the player finished mining (or hit in creative), with drops, wear and
+    /// plugin checks; puts it back on their screen if it may not break.
+    pub(super) async fn destroy_block(&mut self, p: (i32, i32, i32)) {
+        if self.empty_frame(p).await {
             return;
         }
         if spawn::can_build(&self.mode)
@@ -907,6 +915,10 @@ impl Session {
                 }
             }
             let is_start = matches!(a.action_type, PlayerActionType::StartDestroyBlock);
+            // The first hit empties a frame (PNX onBlockBreakStart); creative gets there by breaking.
+            if is_start && survival_like(&self.mode) && self.empty_frame(p).await {
+                continue;
+            }
             // Cracks start on a new block: the first hit, or sliding onto the next one.
             let start = is_start || (matches!(a.action_type, PlayerActionType::CrackBlock | PlayerActionType::ContinueDestroyBlock) && self.mining != Some(p));
             if start && survival_like(&self.mode) && block != world::AIR {
