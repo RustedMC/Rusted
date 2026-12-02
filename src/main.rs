@@ -1,6 +1,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)] // game code passes a lot of state around
 
 mod blocks;
+mod beds;
 mod frames;
 mod stands;
 mod books;
@@ -224,6 +225,7 @@ async fn main() {
     );
     let frames_path = level_dir.join("frames.dat");
     frames::load(&frames_path);
+    beds::load(&level_dir.join("beds.dat"));
     // The Nether and End generators (ported from PNX), on the same seed.
     {
         struct N(nether::Nether);
@@ -436,6 +438,9 @@ async fn main() {
                     Ok(false) => {}
                     Err(e) => println!("autosave failed: {e}"),
                 }
+                if let Err(e) = beds::save_if_dirty(&chests_path.with_file_name("beds.dat")) {
+                    println!("bed save failed: {e}");
+                }
                 if let Err(e) = frames::save_if_dirty(&chests_path.with_file_name("frames.dat")) {
                     println!("item frame save failed: {e}");
                 }
@@ -461,6 +466,9 @@ async fn main() {
                 // Everyone saves on the way out (sessions save when kicked).
                 let _ = events.send(players::Event::Kick { id: 0, message: "Server closed".into(), reason: players::Kick::Shutdown });
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if let Err(e) = beds::save_if_dirty(&chests_path.with_file_name("beds.dat")) {
+                    println!("bed save failed: {e}");
+                }
                 if let Err(e) = frames::save_if_dirty(&chests_path.with_file_name("frames.dat")) {
                     println!("item frame save failed: {e}");
                 }

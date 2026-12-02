@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.9
+
+**Important survival fixes: please update**
+- Picking a block (middle click) in survival gave a free full stack of it. It only works in creative now.
+- Placing your last shulker box in survival lost everything inside it. The items stay in the box now.
+
+**Beds**
+- Beds drop when broken, from either half, and the other half goes with it. Before, they dropped nothing.
+- Beds keep their colour: in the world, in what they drop, and after a restart. Beds placed before this update show white.
+
 ## 0.7.8
 
 **Blocks that dropped nothing**

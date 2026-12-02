@@ -275,13 +275,21 @@ impl Session {
     }
 
     pub(super) async fn on_block_pick(&mut self, r: &BlockPick) {
+        // It hands out a full stack: creative only.
+        // shortcut: survival doesn't swap to a stack you already carry, add that if players miss it.
+        if !matches!(self.mode, GameType::Creative) {
+            return;
+        }
         let p = &r.position;
         if let Some(me) = self.server.get(self.id)
             && !self.server.plugins.block_pick(&self.server, &me, (p.x, p.y, p.z), blocks::entry(self.server.world.get(p.x, p.y, p.z)).map_or("", |e| e.name.as_str()))
         {
             return;
         }
-        if let Some(item) = items::item_for_block(self.server.world.get(p.x, p.y, p.z))
+        let block = self.server.world.get(p.x, p.y, p.z);
+        // Beds have no item of their own block: the drop knows the colour.
+        let item = items::item_for_block(block).or_else(|| crate::drops::drops(block, (p.x, p.y, p.z), None).into_iter().next().map(|d| d.0));
+        if let Some(item) = item
             && let Some(stack) = self.inv.set_slot(self.selected_slot as usize, item.clone(), items::max_stack(item.id))
         {
             let item = stack.to_network();

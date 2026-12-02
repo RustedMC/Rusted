@@ -744,6 +744,8 @@ impl Session {
             parts.iter().all(|((ox, oy, oz), b)| self.server.plugins.block_place(&self.server, &me, (x + ox, y + oy, z + oz), *b))
         });
         if fits {
+            // Read before the item is used up: the last one leaves an empty hand.
+            let (held_contents, aux) = self.inv.held(self.selected_slot as usize).map_or((None, 0), |s| (Some(items::contents(&s.item)), s.item.aux_value));
             if survival_like(&self.mode) {
                 self.inv.use_one(self.selected_slot as usize);
             }
@@ -754,7 +756,6 @@ impl Session {
                 let _ = self.conn.send(&[signs::open_packet((x + ox, y + oy, z + oz))]).await;
             }
             let placed_chest = parts.iter().find(|(_, b)| containers::kind(*b) == Some(containers::Kind::Chest)).map(|((ox, oy, oz), _)| (x + ox, y + oy, z + oz));
-            let held_contents = self.inv.held(self.selected_slot as usize).map(|s| items::contents(&s.item));
             for ((ox, oy, oz), block) in parts {
                 // Placed into a water source: it holds the water (waterlogged).
                 let wet = self.server.world.get(x + ox, y + oy, z + oz) == fluids::Kind::Water.source() && world::waterloggable(block);
@@ -774,6 +775,11 @@ impl Session {
                     self.server.containers.hoppers.lock().insert((x + ox, y + oy, z + oz));
                 }
                 self.server.set_block(self.id, x + ox, y + oy, z + oz, block);
+                if crate::overworld::feature::blocks::short(block) == "bed" {
+                    let at = (x + ox, y + oy, z + oz);
+                    crate::beds::set(at, aux as u8);
+                    let _ = self.server.events.send(Event::Relay { from: 0, packet: Box::new(crate::beds::data(at)) });
+                }
                 for ((fx, fy, fz), b) in physics::settle(&self.server.world, (x + ox, y + oy, z + oz)) {
                     self.server.set_block_quiet(self.id, fx, fy, fz, b);
                 }

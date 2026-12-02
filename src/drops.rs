@@ -103,6 +103,10 @@ pub fn drops(block: i32, pos: (i32, i32, i32), held: Option<&str>) -> Vec<(Netwo
         "wheat" => {
             if entry_int(block, "growth") >= 7 { item("wheat", 1) } else { item("wheat_seeds", 1) }
         }
+        "bed" => item("bed", 1).map(|(mut i, n)| {
+            i.aux_value = crate::beds::color(pos) as _;
+            (i, n)
+        }),
         "campfire" => item("charcoal", 2),
         "soul_campfire" => item("soul_soil", 1),
         "nether_wart" => item("nether_wart", if entry_int(block, "age") >= 3 { 2 + (roll(pos, 13) % 3) as i8 } else { 1 }),
@@ -175,6 +179,7 @@ pub fn break_ticks(block: i32, tool: Option<&str>, efficiency: i16, haste: Optio
         n if n.contains("wool") => 0.8,
         "pumpkin" | "carved_pumpkin" | "lit_pumpkin" | "melon_block" => 1.0,
         "frame" | "glow_frame" => 0.25,
+        "bed" => 0.2,
         "snow" => 0.2,
         "snow_layer" => 0.1,
         n if crate::overworld::feature::blocks::is_plant(block) || n.contains("torch") || n.contains("sapling") || n == "redstone_wire" => 0.0,
