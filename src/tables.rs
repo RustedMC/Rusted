@@ -223,12 +223,12 @@ fn next(seed: &mut u64) -> u32 {
 
 /// The three offers for `shelves` bookshelves (vanilla cost formula). Empty if it
 /// can't be enchanted.
-pub fn offers(item: &Item, shelves: i32, mut seed: u64) -> Vec<Offer> {
+pub fn offers(item: &Item, shelves: i32, mut seed: u64, treasure: bool) -> Vec<Offer> {
     let n = name(item);
     if !ItemData::read(&item.user_data_buffer).enchants().is_empty() {
         return vec![];
     }
-    let pool: Vec<(i16, i16)> = crate::enchant::table_pool(n);
+    let pool: Vec<(i16, i16)> = crate::enchant::table_pool(n, treasure);
     if pool.is_empty() {
         return vec![];
     }
@@ -314,10 +314,10 @@ mod tests {
 
     #[test]
     fn enchanting_offers() {
-        let o = offers(&item("minecraft:iron_sword"), 15, 42);
+        let o = offers(&item("minecraft:iron_sword"), 15, 42, false);
         assert_eq!(o.len(), 3);
         assert!(o[2].level >= 30 && o.iter().all(|x| !x.enchants.is_empty()));
-        assert!(offers(&item("minecraft:dirt"), 15, 1).is_empty());
+        assert!(offers(&item("minecraft:dirt"), 15, 1, false).is_empty());
     }
 }
 

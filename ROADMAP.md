@@ -81,7 +81,7 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 
 ### Items and combat
 - ✅ **0.7.1** Fishing treasure comes enchanted: bows, rods and enchanted books
-- ⏳ Treasure enchantments (Mending, Frost Walker) in fishing loot
+- ✅ **0.7.6** Treasure enchantments (Mending, Frost Walker, curses) in fishing loot
 - ⏳ Tipped arrows and potions with effects in loot
 - ⏳ Explorer maps point at a real structure
 - ✅ **0.7.5** Armor stands give back the piece you click on

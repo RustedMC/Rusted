@@ -377,7 +377,7 @@ impl Session {
             let shelves = self.open_container.map_or(0, |p| bookshelves(&self.server.world, p));
             let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 | 1;
             self.inv.offers.clear();
-            let offers = self.inv.enchant_input().map(|s| tables::offers(&s.item, shelves, seed)).unwrap_or_default();
+            let offers = self.inv.enchant_input().map(|s| tables::offers(&s.item, shelves, seed, false)).unwrap_or_default();
             for o in offers {
                 self.next_offer_id += 1;
                 self.inv.offers.push((self.next_offer_id, o));

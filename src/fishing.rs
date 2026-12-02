@@ -117,14 +117,13 @@ pub fn reel(server: &Server, player: i64) -> Option<(&'static str, (f32, f32, f3
 }
 
 /// The caught item. Treasure bows, rods and books come enchanted as if at level 30 on a table
-/// (vanilla fishing loot: enchant_with_levels 30, so books become enchanted books).
-/// shortcut: uses the table's pool, so no treasure enchantments (mending, frost walker) yet.
+/// (vanilla fishing loot: enchant_with_levels 30 with treasure, so books become enchanted books).
 pub fn catch_item(name: &str, seed: u64) -> Option<bedrock::protocol::v2168::types::NetworkItemStackDescriptorV2> {
     let item = crate::items::item_by_name(name)?;
     if !matches!(name, "minecraft:bow" | "minecraft:fishing_rod" | "minecraft:book") {
         return Some(item);
     }
-    let top = crate::tables::offers(&item, 15, seed | 1).pop();
+    let top = crate::tables::offers(&item, 15, seed | 1, true).pop();
     Some(top.map_or(item.clone(), |o| crate::tables::enchanted(&item, &o)))
 }
 
@@ -291,6 +290,9 @@ mod tests {
                 assert!(!crate::itemdata::ItemData::read(&it.user_data_buffer).enchants().is_empty(), "{n} seed {seed}");
             }
         }
+        let mending = |id| (0..3000u64).any(|s| crate::enchant::level(&catch_item(id, s * 7919).unwrap().user_data_buffer, crate::enchant::MENDING) > 0);
+        assert!(mending("minecraft:book") && mending("minecraft:fishing_rod"), "treasure enchantments turn up");
+        assert!(!crate::enchant::table_pool("minecraft:book", false).iter().any(|e| e.0 == crate::enchant::MENDING), "but not on the table");
         let fish = catch_item("minecraft:cod", 5).unwrap();
         assert!(crate::itemdata::ItemData::read(&fish.user_data_buffer).enchants().is_empty());
     }

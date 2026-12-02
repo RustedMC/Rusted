@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.6
+
+**Fish up Mending**
+- Enchanted treasure from fishing can now have Mending, Frost Walker and the curses, like vanilla. The enchanting table still can't give them.
+
 ## 0.7.5
 
 **Armor stands give back what you click**

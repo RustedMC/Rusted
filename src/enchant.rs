@@ -149,11 +149,12 @@ pub fn max_level(id: i16) -> i16 {
 }
 
 /// What an enchanting table can roll. No treasure ones (frost walker, mending, curses,
-/// soul speed, swift sneak, wind burst).
-pub fn table_pool(item: &str) -> Vec<(i16, i16)> {
+/// soul speed, swift sneak, wind burst). `treasure` adds frost walker, mending and the curses,
+/// which fishing can give.
+pub fn table_pool(item: &str, treasure: bool) -> Vec<(i16, i16)> {
     let book = item == "minecraft:book";
     ALL.iter()
-        .filter(|e| !matches!(e.1, 25..=28 | 36..=38))
+        .filter(|e| !matches!(e.1, 36..=38) && (treasure || !matches!(e.1, 25..=28)))
         .filter(|e| book || fits(e.3, item))
         .filter(|_e| book || item != "minecraft:enchanted_book")
         .map(|e| (e.1, e.2))
