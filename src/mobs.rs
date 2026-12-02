@@ -1558,6 +1558,10 @@ impl Mobs {
     }
 
     /// The kind of mob `id`, if it exists.
+    pub fn pos_of(&self, id: i64) -> Option<(f32, f32, f32)> {
+        self.mobs.lock().get(&id).map(|m| m.pos)
+    }
+
     pub fn kind_of(&self, id: i64) -> Option<Kind> {
         self.mobs.lock().get(&id).map(|m| m.kind)
     }

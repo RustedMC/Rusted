@@ -31,7 +31,10 @@ impl Session {
             if held_stack.is_some() && survival_like(&self.mode) {
                 self.inv.use_one(slot);
             }
-            if let Some(back) = crate::stands::swap(mob, held_stack) {
+            // Click height above the stand's feet; some clients send it relative, some in world coords.
+            let feet = self.server.mobs.pos_of(mob).map_or(0.0, |p| p.1 - crate::dims::base(crate::dims::of_f(p.1)) as f32);
+            let y = if e.click_position.1.abs() > 3.0 { e.click_position.1 - feet } else { e.click_position.1 };
+            if let Some(back) = crate::stands::swap(mob, held_stack, y) {
                 let left = self.inv.add(back.item.clone(), 1);
                 if left > 0 && let Some(me) = self.server.get(self.id) {
                     self.server.entities.drop_item(&self.server, back.item, left, (me.pos.0, me.pos.1 - 1.0, me.pos.2));

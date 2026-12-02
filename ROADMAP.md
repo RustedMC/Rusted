@@ -84,7 +84,7 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ⏳ Treasure enchantments (Mending, Frost Walker) in fishing loot
 - ⏳ Tipped arrows and potions with effects in loot
 - ⏳ Explorer maps point at a real structure
-- ⏳ Armor stands take the piece you click on, not hand-then-head order
+- ✅ **0.7.5** Armor stands give back the piece you click on
 - ⏳ Every Bedrock item tag (not matched by name), so every recipe that uses tags works
 - ⏳ All enchantments checked one by one against vanilla (Riptide, Impaling, Loyalty, Channeling, Soul Speed, Swift Sneak, Frost Walker, Wind Burst, Density, Breach)
 - ⏳ Mace, wind charges and breeze rods behaving like vanilla

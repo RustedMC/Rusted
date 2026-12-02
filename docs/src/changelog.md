@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5
+
+**Armor stands give back what you click**
+- With an empty hand, click an armor stand's head, chest, legs or feet to take that piece. Click anywhere else to take what it holds. Before, it always gave back the held item first, then armor from the head down.
+
 ## 0.7.4
 
 **Springs flow in every world**

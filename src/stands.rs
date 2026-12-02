@@ -37,10 +37,26 @@ pub fn gear(id: i64) -> Gear {
     with(|m| m.get(&id).cloned()).unwrap_or_default()
 }
 
-/// Puts one of `held` on the stand, or (`held` None) takes the hand item, else the highest
-/// armor piece. Returns what comes back to the player.
-/// shortcut: vanilla takes the piece you click on; we take hand, then head to feet. Needs the click position.
-pub fn swap(id: i64, held: Option<Stack>) -> Option<Stack> {
+/// The slot an empty-handed click `y` blocks above the stand's feet takes (PNX
+/// EntityArmorStand.onInteract): feet, chest, legs or head when that piece is there, else the hand.
+fn slot_at(g: &Gear, y: f32) -> usize {
+    let has = |i: usize| g[i].is_some();
+    if (0.1..0.55).contains(&y) && has(4) {
+        4
+    } else if (0.9..1.6).contains(&y) && has(2) {
+        2
+    } else if (0.4..1.2).contains(&y) && has(3) {
+        3
+    } else if y >= 1.6 && has(1) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Puts one of `held` on the stand, or (`held` None) takes the piece at click height `y`
+/// (blocks above its feet). Returns what comes back to the player.
+pub fn swap(id: i64, held: Option<Stack>, y: f32) -> Option<Stack> {
     with(|m| {
         let g = m.entry(id).or_default();
         match held {
@@ -49,7 +65,10 @@ pub fn swap(id: i64, held: Option<Stack>) -> Option<Stack> {
                 let slot = slot_for(crate::items::name_of(h.item.id).unwrap_or(""));
                 g[slot].replace(h)
             }
-            None => g.iter_mut().find(|s| s.is_some()).and_then(Option::take),
+            None => {
+                let slot = slot_at(g, y);
+                g[slot].take()
+            }
         }
     })
 }
@@ -116,9 +135,9 @@ mod tests {
         crate::blocks::init();
         let st = |n: &str| Stack { item: crate::items::item_by_name(n).unwrap(), count: 3, net_id: 0 };
         let id = 987_654;
-        assert!(swap(id, Some(st("minecraft:diamond_helmet"))).is_none());
-        assert!(swap(id, Some(st("minecraft:iron_sword"))).is_none());
-        let back = swap(id, Some(st("minecraft:golden_helmet"))).unwrap();
+        assert!(swap(id, Some(st("minecraft:diamond_helmet")), 0.0).is_none());
+        assert!(swap(id, Some(st("minecraft:iron_sword")), 0.0).is_none());
+        let back = swap(id, Some(st("minecraft:golden_helmet")), 0.0).unwrap();
         assert_eq!(crate::items::name_of(back.item.id), Some("minecraft:diamond_helmet"), "the old helmet comes back");
         assert_eq!(packets(id).len(), 2);
         let token = save_token(id).unwrap();
@@ -127,8 +146,10 @@ mod tests {
         let g = gear(id);
         assert_eq!(g[1].as_ref().and_then(|s| crate::items::name_of(s.item.id)), Some("minecraft:golden_helmet"));
         assert_eq!(g[0].as_ref().map(|s| s.count), Some(1), "one item, not the stack");
-        assert_eq!(crate::items::name_of(swap(id, None).unwrap().item.id), Some("minecraft:iron_sword"), "empty hand takes the hand item first");
-        assert_eq!(take_all(id).len(), 1);
+        assert_eq!(crate::items::name_of(swap(id, None, 1.8).unwrap().item.id), Some("minecraft:golden_helmet"), "clicking the head takes the helmet");
+        assert_eq!(crate::items::name_of(swap(id, None, 1.8).unwrap().item.id), Some("minecraft:iron_sword"), "no helmet left: the hand");
+        assert!(swap(id, None, 1.0).is_none(), "nothing left");
+        assert!(take_all(id).is_empty());
         assert_eq!(slot_for("minecraft:leather_boots"), 4);
     }
 }
