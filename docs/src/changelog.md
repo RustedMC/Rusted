@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.10
+
+**Pick block in survival**
+- Middle-click a block to grab it if you carry it: it's selected when it's in your hotbar, or swapped into your hand from your inventory, like vanilla.
+
 ## 0.7.9
 
 **Important survival fixes: please update**

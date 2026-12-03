@@ -275,11 +275,6 @@ impl Session {
     }
 
     pub(super) async fn on_block_pick(&mut self, r: &BlockPick) {
-        // It hands out a full stack: creative only.
-        // shortcut: survival doesn't swap to a stack you already carry, add that if players miss it.
-        if !matches!(self.mode, GameType::Creative) {
-            return;
-        }
         let p = &r.position;
         if let Some(me) = self.server.get(self.id)
             && !self.server.plugins.block_pick(&self.server, &me, (p.x, p.y, p.z), blocks::entry(self.server.world.get(p.x, p.y, p.z)).map_or("", |e| e.name.as_str()))
@@ -289,6 +284,21 @@ impl Session {
         let block = self.server.world.get(p.x, p.y, p.z);
         // Beds have no item of their own block: the drop knows the colour.
         let item = items::item_for_block(block).or_else(|| crate::drops::drops(block, (p.x, p.y, p.z), None).into_iter().next().map(|d| d.0));
+        // Survival: select the block if you carry it (a full stack is creative only).
+        if !matches!(self.mode, GameType::Creative) {
+            if let Some(item) = item
+                && let Some(slot) = self.inv.pick(&item, self.selected_slot as usize)
+            {
+                self.selected_slot = slot as u32;
+                let select = Protocol::PlayerHotbarPacket(Box::new(bedrock::protocol::v662::packets::PlayerHotbarPacket {
+                    selected_slot: self.selected_slot,
+                    container_id: bedrock::protocol::v662::enums::ContainerID(0),
+                    should_select_slot: true,
+                }));
+                let _ = self.conn.send(&[self.inv.content_packet(), select]).await;
+            }
+            return;
+        }
         if let Some(item) = item
             && let Some(stack) = self.inv.set_slot(self.selected_slot as usize, item.clone(), items::max_stack(item.id))
         {

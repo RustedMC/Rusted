@@ -279,6 +279,18 @@ impl Inventory {
         s.as_ref()
     }
 
+    /// Survival pick block (vanilla): the hotbar slot that has `item`, or swaps it in from the
+    /// rest of the inventory to `selected`. None when it isn't carried.
+    pub fn pick(&mut self, item: &NetworkItemStackDescriptorV2, selected: usize) -> Option<usize> {
+        let probe = Stack { item: item.clone(), count: 0, net_id: 0 };
+        let at = self.slots[..MAIN].iter().position(|s| s.as_ref().is_some_and(|s| s.same_item(&probe)))?;
+        if at < 9 {
+            return Some(at);
+        }
+        self.slots.swap(at, selected);
+        Some(selected)
+    }
+
     /// Hotbar first.
     pub fn first_empty(&self) -> Option<usize> {
         self.slots[..MAIN].iter().position(Option::is_none)
@@ -911,6 +923,21 @@ mod tests {
 
     fn success(r: &ItemStackResponseInfo<Protocol>) -> bool {
         matches!(r.result, ItemStackNetResult::Success)
+    }
+
+    #[test]
+    fn survival_pick_selects_or_swaps_in() {
+        crate::blocks::init();
+        let it = |n: &str| crate::items::item_by_name(n).unwrap();
+        let mut inv = Inventory::default();
+        inv.set_slot(3, it("minecraft:stone"), 5);
+        inv.set_slot(20, it("minecraft:dirt"), 7);
+        inv.set_slot(0, it("minecraft:torch"), 1);
+        assert_eq!(inv.pick(&it("minecraft:stone"), 0), Some(3), "already in the hotbar: select it");
+        assert_eq!(inv.pick(&it("minecraft:dirt"), 0), Some(0), "from the inventory: swapped into the held slot");
+        assert_eq!(inv.held(0).map(|s| s.count), Some(7));
+        assert!(inv.held(20).is_some_and(|s| crate::items::name_of(s.item.id) == Some("minecraft:torch")), "the torch went back");
+        assert_eq!(inv.pick(&it("minecraft:diamond_block"), 0), None);
     }
 
     #[test]

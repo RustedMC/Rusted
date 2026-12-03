@@ -80,6 +80,7 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ✅ **0.7.3** Chunks remember which mobs they already spawned; shulkers are saved
 
 ### Items and combat
+- ✅ **0.7.10** Survival pick block selects or swaps in the block you carry
 - ✅ **0.7.9** Beds drop and keep their colour; survival pick-block and shulker box fixes
 - ✅ **0.7.8** Frames, hoppers, brewing stands, hanging signs, campfires and more drop in survival
 - ✅ **0.7.1** Fishing treasure comes enchanted: bows, rods and enchanted books
