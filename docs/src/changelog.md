@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.11
+
+**Pistons and beds**
+- A piston pushing into a bed breaks it, like vanilla: the bed drops once, in its colour, and both halves go. Before, it pushed one half and left the other behind.
+
 ## 0.7.10
 
 **Pick block in survival**

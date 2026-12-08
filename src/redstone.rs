@@ -487,7 +487,7 @@ fn breaks(b: i32) -> bool {
     let n = name(b);
     n.ends_with("water") || n.ends_with("lava") || n.ends_with("torch") || n.contains("flower") || n.ends_with("grass") || n.ends_with("_sapling")
         || n == "fire" || n == "redstone_wire" || n.ends_with("_carpet") || n == "snow_layer" || n == "vine" || n.ends_with("_mushroom") || n == "deadbush"
-        || matches!(n, "wheat" | "carrots" | "potatoes" | "beetroot" | "reeds" | "fern" | "tall_grass" | "short_grass")
+        || matches!(n, "wheat" | "carrots" | "potatoes" | "beetroot" | "reeds" | "fern" | "tall_grass" | "short_grass" | "bed")
         // Anything hanging on a block (buttons, levers, ladders, doors, rails, plates).
         || crate::physics::support_of(b).is_some()
 }
@@ -1301,6 +1301,27 @@ mod tests {
         assert_eq!(name(w.get(112, y, 0)), "stone");
         assert_eq!(w.get(111, y, -1), AIR, "button fell off the pushed block");
         assert!(name(w.get(111, y, 5)).contains("piston_arm"), "button in front got crushed");
+    }
+
+    #[test]
+    fn pistons_crush_beds_instead_of_splitting_them() {
+        let _serial = SERIAL.lock();
+        crate::blocks::init();
+        let w = World::default();
+        let y = -30;
+        w.set(130, y, 0, with(block("piston"), &[("facing_direction", State::Int(4))])); // pushes east
+        // a bed lying east-west: foot at 131, head at 132 (direction 3 = east)
+        let bed = |head| with(block("bed"), &[("direction", State::Int(3)), ("head_piece_bit", State::Bool(head))]);
+        w.set(131, y, 0, bed(false));
+        w.set(132, y, 0, bed(true));
+        w.set(129, y, 0, block("redstone_block"));
+        mark((129, y, 0));
+        let s = tick(&w, &|_| None);
+        assert_eq!(s.broken.iter().map(|b| b.0).collect::<Vec<_>>(), [(131, y, 0)], "the foot is crushed, not moved");
+        for (p, b) in s.blocks {
+            w.set(p.0, p.1, p.2, b);
+        }
+        assert_eq!(crate::beds::orphan(&w, (131, y, 0)), Some((132, y, 0)), "its head is found to go with it");
     }
 
     #[test]

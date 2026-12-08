@@ -199,6 +199,12 @@ fn game_tick(server: &players::Server, plates: &mut HashMap<(i32, i32, i32), Ins
                 server.entities.drop_item(server, item, n, (p.0 as f32 + 0.5, p.1 as f32 + 0.25, p.2 as f32 + 0.5));
             }
         }
+        // A crushed bed takes its other half with it (it dropped once, above).
+        if let Some(q) = crate::beds::orphan(&server.world, p) {
+            server.set_block_quiet(0, q.0, q.1, q.2, world::AIR);
+            crate::beds::forget(p);
+            crate::beds::forget(q);
+        }
         let fx = Protocol::LevelEventPacket(Box::new(bedrock::protocol::v662::packets::LevelEventPacket { event_id: 2001, position: (p.0 as f32 + 0.5, p.1 as f32 + 0.5, p.2 as f32 + 0.5), data: b }));
         let _ = server.events.send(players::Event::Relay { from: 0, packet: Box::new(fx) });
     }
