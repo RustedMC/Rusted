@@ -124,7 +124,7 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 A public server gets bad clients, hacked clients and attacks. Rusted must survive all of them.
 
 ### Anti-cheat (server-authoritative)
-- ⏳ Crafting checked against the recipe grid (the client's word is trusted today)
+- ✅ **0.8.0** Crafting checked against the recipe grid
 - ⏳ Inventory actions fully checked: no duping, no items from nowhere
 - ⏳ Movement checked: speed, fly, no-clip, step height, phase through blocks
 - ⏳ Reach and line of sight for hits and block breaking

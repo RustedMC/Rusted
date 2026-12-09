@@ -584,6 +584,32 @@ impl Inventory {
         true
     }
 
+    /// The crafting grid as 3x3 rows: the table's 3x3 if it holds anything, else the
+    /// inventory's 2x2 in the top-left corner.
+    fn grid(&self) -> [Option<&Stack>; 9] {
+        let table = &self.craft[4..13];
+        if table.iter().any(Option::is_some) {
+            std::array::from_fn(|i| table[i].as_ref())
+        } else {
+            let mut g = [None; 9];
+            for (i, at) in [0, 1, 3, 4].into_iter().enumerate() {
+                g[at] = self.craft[i].as_ref();
+            }
+            g
+        }
+    }
+
+    /// Whether the grid holds what crafting-table recipe `id` needs, `times` over. Recipes
+    /// that aren't grid recipes pass here.
+    fn grid_allows(&self, id: u32, times: i8) -> bool {
+        let g = self.grid();
+        let named: [Option<(&str, i16)>; 9] = std::array::from_fn(|i| g[i].and_then(|s| Some((crate::items::name_of(s.item.id)?, s.item.aux_value as i16))));
+        match crate::recipes::get().grid_holds(id, &named) {
+            None => true,
+            Some(fits) => fits && g.iter().flatten().all(|s| s.count >= times),
+        }
+    }
+
     fn remove(&mut self, from: Place, amount: i8) -> bool {
         let Some(src) = self.at(from).clone() else { return false };
         if amount <= 0 || amount > src.count {
@@ -838,6 +864,14 @@ impl Inventory {
                         None => false,
                     }
                 }
+                // Crafting table recipes: the grid must really hold the ingredients, enough for
+                // every craft asked for (the client could name any recipe otherwise).
+                ItemStackRequestActionType::CraftRecipe { recipe_network_id, number_of_requested_crafts }
+                | ItemStackRequestActionType::CraftRecipeAuto { recipe_network_id, number_of_requested_crafts, .. }
+                    if !self.creative && !self.grid_allows(*recipe_network_id, (*number_of_requested_crafts).max(1) as i8) =>
+                {
+                    false
+                }
                 ItemStackRequestActionType::CraftRecipe { recipe_network_id, number_of_requested_crafts }
                 | ItemStackRequestActionType::CraftRecipeAuto { recipe_network_id, number_of_requested_crafts, .. } => {
                     match crate::recipes::get().crafted(*recipe_network_id).or_else(|| firework(&self.craft)) {
@@ -923,6 +957,26 @@ mod tests {
 
     fn success(r: &ItemStackResponseInfo<Protocol>) -> bool {
         matches!(r.result, ItemStackNetResult::Success)
+    }
+
+    #[test]
+    fn crafting_needs_the_real_ingredients() {
+        crate::blocks::init();
+        let r = crate::recipes::get();
+        let table = r.grid_id_for("minecraft:crafting_table").unwrap();
+        let diamond_block = r.grid_id_for("minecraft:diamond_block").unwrap();
+        let it = |n: &str| crate::items::item_by_name(n).unwrap();
+        let mut inv = Inventory::default();
+        // four planks in the 2x2 grid
+        for i in 0..4 {
+            inv.craft[i] = Some(Stack { item: it("minecraft:oak_planks"), count: 2, net_id: 0 });
+        }
+        assert!(inv.grid_allows(table, 1));
+        assert!(inv.grid_allows(table, 2), "two of each: two tables");
+        assert!(!inv.grid_allows(table, 3), "not three");
+        assert!(!inv.grid_allows(diamond_block, 1), "planks don't make a diamond block");
+        inv.craft[0] = Some(Stack { item: it("minecraft:dirt"), count: 2, net_id: 0 });
+        assert!(!inv.grid_allows(table, 1), "one dirt in the mix");
     }
 
     #[test]

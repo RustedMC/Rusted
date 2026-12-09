@@ -33,6 +33,8 @@ enum Input {
 }
 
 struct GridRecipe {
+    /// The id the client crafts it by.
+    id: u32,
     /// `Some((w, h))` for shaped recipes, inputs row by row; `None` for shapeless.
     shape: Option<(usize, usize)>,
     inputs: Vec<Input>,
@@ -48,6 +50,8 @@ fn input(i: &bedrock::protocol::v2168::types::CraftingRecipeIngredient) -> Input
     }
 }
 
+const WOODS: [&str; 12] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "bamboo", "crimson", "warped", "pale_oak"];
+
 /// Whether `name` is in item tag `tag`.
 // shortcut: Rusted doesn't load Bedrock's item tag lists, so tags match by name
 // (`minecraft:planks` -> anything ending in `_planks`); load the real tag data if a recipe misses.
@@ -60,8 +64,53 @@ fn in_tag(tag: &str, name: &str) -> bool {
         "wool" => n.ends_with("_wool"),
         "coals" => n == "coal" || n == "charcoal",
         "stone_tool_materials" | "stone_crafting_materials" => matches!(n, "cobblestone" | "blackstone" | "cobbled_deepslate"),
-        "wooden_slabs" => n.ends_with("_slab") && !n.contains("stone") && !n.contains("brick"),
+        "wooden_slabs" => n.strip_suffix("_slab").is_some_and(|w| WOODS.contains(&w) || w == "bamboo_mosaic"),
+        "egg" => matches!(n, "egg" | "brown_egg" | "blue_egg"),
+        "metal_nuggets" => matches!(n, "iron_nugget" | "gold_nugget" | "copper_nugget"),
+        "mushrooms_for_stew" => matches!(n, "red_mushroom" | "brown_mushroom"),
+        "soul_fire_base_blocks" => matches!(n, "soul_sand" | "soul_soil"),
         _ => n == t || n.ends_with(&format!("_{}", t.trim_end_matches('s'))),
+    }
+}
+
+impl GridRecipe {
+    fn fits(&self, grid: &[Option<(&str, i16)>; 9]) -> bool {
+        let filled: Vec<usize> = (0..9).filter(|&i| grid[i].is_some()).collect();
+        let (Some(&first), Some(&last)) = (filled.first(), filled.last()) else { return false };
+        let x0 = filled.iter().map(|i| i % 3).min().unwrap_or(0);
+        let x1 = filled.iter().map(|i| i % 3).max().unwrap_or(0);
+        let (y0, y1) = (first / 3, last / 3);
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        let cell = |x: usize, y: usize| grid[(y0 + y) * 3 + x0 + x];
+        match self.shape {
+            Some((rw, rh)) if self.inputs.len() == rw * rh => {
+                // Some recipes come padded with empty rows or columns: compare their used part.
+                let used: Vec<usize> = (0..rw * rh).filter(|&i| self.inputs[i] != Input::Empty).collect();
+                let rx0 = used.iter().map(|i| i % rw).min().unwrap_or(0);
+                let rx1 = used.iter().map(|i| i % rw).max().unwrap_or(0);
+                let ry0 = used.first().map_or(0, |i| i / rw);
+                let ry1 = used.last().map_or(0, |i| i / rw);
+                if (rx1 - rx0 + 1, ry1 - ry0 + 1) != (w, h) {
+                    return false;
+                }
+                let want = |x: usize, y: usize| &self.inputs[(ry0 + y) * rw + rx0 + x];
+                let fits = |mirror: bool| (0..h).all(|y| (0..w).all(|x| want(if mirror { w - 1 - x } else { x }, y).matches(cell(x, y))));
+                fits(false) || fits(true)
+            }
+            Some(_) => false,
+            None => {
+                let mut left: Vec<Option<(&str, i16)>> = filled.iter().map(|&i| grid[i]).collect();
+                let wanted: Vec<&Input> = self.inputs.iter().filter(|i| **i != Input::Empty).collect();
+                wanted.len() == left.len()
+                    && wanted.iter().all(|want| match left.iter().position(|s| want.matches(*s)) {
+                        Some(i) => {
+                            left.swap_remove(i);
+                            true
+                        }
+                        None => false,
+                    })
+            }
+        }
     }
 }
 
@@ -117,7 +166,7 @@ pub fn get() -> &'static Recipes {
                 r.crafting.insert(s.network_id, to_stack(out));
                 if s.recipe_tag == "crafting_table" && s.width >= 1 && s.height >= 1 {
                     let shape = Some((s.width as usize, s.height as usize));
-                    r.grid.push(GridRecipe { shape, inputs: s.ingredients.iter().map(input).collect(), out: to_stack(out) });
+                    r.grid.push(GridRecipe { id: s.network_id, shape, inputs: s.ingredients.iter().map(input).collect(), out: to_stack(out) });
                 }
             }
         }
@@ -125,7 +174,7 @@ pub fn get() -> &'static Recipes {
             if let Some(out) = s.production_list.first() {
                 r.crafting.insert(s.network_id, to_stack(out));
                 if s.recipe_tag == "crafting_table" {
-                    r.grid.push(GridRecipe { shape: None, inputs: s.ingredient_list.iter().map(input).collect(), out: to_stack(out) });
+                    r.grid.push(GridRecipe { id: s.network_id, shape: None, inputs: s.ingredient_list.iter().map(input).collect(), out: to_stack(out) });
                 }
             }
         }
@@ -144,32 +193,21 @@ impl Recipes {
     /// What a 3x3 grid (row by row: item name and aux) crafts, for crafters. Shaped recipes
     /// may sit anywhere in the grid and match mirrored too.
     pub fn craft_grid(&self, grid: &[Option<(&str, i16)>; 9]) -> Option<(NetworkItemStackDescriptorV2, i8)> {
-        let filled: Vec<usize> = (0..9).filter(|&i| grid[i].is_some()).collect();
-        let (&first, &last) = (filled.first()?, filled.last()?);
-        let cols: Vec<usize> = filled.iter().map(|i| i % 3).collect();
-        let (x0, x1) = (*cols.iter().min()?, *cols.iter().max()?);
-        let (y0, y1) = (first / 3, last / 3);
-        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
-        let cell = |x: usize, y: usize| grid[(y0 + y) * 3 + x0 + x];
-        self.grid.iter().find(|r| match r.shape {
-            Some((rw, rh)) if (rw, rh) == (w, h) && r.inputs.len() == w * h => {
-                let fits = |mirror: bool| (0..h).all(|y| (0..w).all(|x| r.inputs[y * w + if mirror { w - 1 - x } else { x }].matches(cell(x, y))));
-                fits(false) || fits(true)
-            }
-            Some(_) => false,
-            None => {
-                let mut left: Vec<Option<(&str, i16)>> = filled.iter().map(|&i| grid[i]).collect();
-                let wanted: Vec<&Input> = r.inputs.iter().filter(|i| **i != Input::Empty).collect();
-                wanted.len() == left.len()
-                    && wanted.iter().all(|want| match left.iter().position(|s| want.matches(*s)) {
-                        Some(i) => {
-                            left.swap_remove(i);
-                            true
-                        }
-                        None => false,
-                    })
-            }
-        }).map(|r| r.out.clone())
+        self.grid.iter().find(|r| r.fits(grid)).map(|r| r.out.clone())
+    }
+
+    /// A crafting-table recipe's id by what it makes (tests).
+    #[cfg(test)]
+    pub fn grid_id_for(&self, out: &str) -> Option<u32> {
+        self.grid.iter().find(|g| crate::items::name_of(g.out.0.id) == Some(out)).map(|g| g.id)
+    }
+
+    /// Whether the grid holds what crafting-table recipe `id` needs (anti-cheat). None when
+    /// `id` isn't one (stonecutter, special recipes), which other checks cover.
+    pub fn grid_holds(&self, id: u32, grid: &[Option<(&str, i16)>; 9]) -> Option<bool> {
+        let mut same = self.grid.iter().filter(|r| r.id == id).peekable();
+        same.peek()?;
+        Some(same.any(|r| r.fits(grid)))
     }
 
     /// Brewing result (PNX BrewingRecipe / ContainerRecipe).
@@ -354,6 +392,44 @@ mod tests {
 
     fn stack(name: &str, count: i8) -> Option<crate::inventory::Stack> {
         Some(crate::inventory::Stack { item: crate::items::item_by_name(name).unwrap(), count, net_id: 0 })
+    }
+
+    /// Every crafting-table recipe, built from real items, passes the anti-cheat check:
+    /// a gap here would stop players crafting it.
+    #[test]
+    fn every_table_recipe_can_pass_the_grid_check() {
+        crate::blocks::init();
+        let names = crate::items::names();
+        let r = get();
+        let mut bad = Vec::new();
+        for g in &r.grid {
+            let concrete: Option<Vec<Option<(String, i16)>>> = g
+                .inputs
+                .iter()
+                .map(|i| match i {
+                    Input::Empty => Some(None),
+                    Input::Item(n, aux) => Some(Some((n.clone(), aux.unwrap_or(0)))),
+                    Input::Tag(t) => names.iter().find(|n| in_tag(t, n)).map(|n| Some((n.clone(), 0))),
+                })
+                .collect();
+            let Some(concrete) = concrete else {
+                bad.push(format!("{} (no item for a tag)", g.id));
+                continue;
+            };
+            let w = g.shape.map_or(3, |s| s.0);
+            let mut grid: [Option<(&str, i16)>; 9] = [None; 9];
+            for (k, c) in concrete.iter().enumerate().take(9) {
+                grid[(k / w) * 3 + k % w] = c.as_ref().map(|(n, a)| (n.as_str(), *a));
+            }
+            if r.grid_holds(g.id, &grid) != Some(true) {
+                bad.push(format!("{} -> {:?}", g.id, crate::items::name_of(g.out.0.id)));
+            }
+        }
+        assert!(bad.is_empty(), "{} of {} recipes fail: {:?}", bad.len(), r.grid.len(), &bad[..bad.len().min(20)]);
+        // and the wrong items don't
+        let planks = r.grid.iter().find(|g| crate::items::name_of(g.out.0.id) == Some("minecraft:crafting_table")).unwrap();
+        let dirt = Some(("minecraft:dirt", 0));
+        assert_eq!(r.grid_holds(planks.id, &[dirt, dirt, None, dirt, dirt, None, None, None, None]), Some(false));
     }
 
     #[test]

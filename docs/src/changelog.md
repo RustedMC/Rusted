@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+**Crafting can't be faked**
+- The server now checks that the crafting grid really holds a recipe's ingredients before it hands out the result. Before, a modified client could ask for any recipe, a diamond block for example, from whatever was in the grid.
+- Crafting several at once (shift-click) needs enough of every ingredient for all of them.
+- All 4,128 crafting table recipes are checked to still work, so honest crafting is unchanged. Creative players aren't checked.
+- Recipes that use mushrooms, nuggets, soul sand or soil, eggs or wooden slabs match the right items now, and crafters can make the wooden hoe.
+
 ## 0.7.11
 
 **Pistons and beds**
