@@ -404,7 +404,7 @@ pub const OP_ONLY: &[&str] = &[
     "setmaxplayers", "spreadplayers", "testforblocks", "tickingarea", "camera", "aimassist", "controlscheme", "ride", "dialogue",
     "kick", "op", "deop", "ban", "unban", "pardon", "ban-ip", "banip", "unban-ip", "pardon-ip", "banlist", "whitelist", "say", "weather", "difficulty", "gamemode", "gm",
     "tp", "teleport", "give", "summon", "effect", "enchant", "xp", "title", "titleraw", "tellraw", "playsound", "stopsound", "camerashake",
-    "transfer", "damage", "setblock", "fill", "clone", "testfor", "locate", "execute", "function", "mv", "multiverse", "testforblock", "toggledownfall", "daylock", "alwaysday", "scoreboard", "time", "gamerule", "kill", "clear", "spawnpoint", "setworldspawn", "stop", "status", "perf",
+    "transfer", "damage", "setblock", "fill", "clone", "testfor", "locate", "execute", "function", "mv", "multiverse", "testforblock", "toggledownfall", "daylock", "alwaysday", "scoreboard", "time", "gamerule", "kill", "clear", "spawnpoint", "setworldspawn", "stop", "status", "perf", "timings",
 ];
 
 /// (name, description) for everything we advertise and show in /help.
@@ -439,6 +439,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("banlist", "Lists bans (banlist ips for addresses)"),
     ("clear", "Clears items from your inventory"),
     ("perf", "Shows TPS, MSPT and RAM in a boss bar"),
+    ("timings", "Shows how much time each plugin takes"),
     ("deop", "Revokes operator status"),
     ("difficulty", "Sets the difficulty level"),
     ("effect", "Add or remove status effects"),
@@ -874,6 +875,8 @@ pub fn run(server: &Server, sender: &str, args: &[&str]) -> Option<String> {
         },
         ["seed"] => format!("Seed: {}", server.world.seed() as i64),
         ["perf", "parts"] => crate::perf::parts_text(),
+        ["timings"] => server.plugins.timings(false),
+        ["timings", "reset"] => server.plugins.timings(true),
         ["perf"] => match server.find_by_name(sender) {
             Some(id) if crate::perf::toggle(server, id) => "Server stats bar on. /perf again to hide it.".into(),
             Some(_) => "Server stats bar off.".into(),

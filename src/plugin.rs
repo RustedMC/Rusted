@@ -1166,6 +1166,9 @@ pub struct Plugins {
     by_priority: Vec<usize>,
     /// Every declared permission and who gets it by default.
     defaults: Vec<(&'static str, Access)>,
+    /// Nanoseconds each plugin (in `list` order) spent in events since `since`, for /timings.
+    spent: Vec<std::sync::atomic::AtomicU64>,
+    since: parking_lot::Mutex<Option<std::time::Instant>>,
 }
 
 impl Plugins {
@@ -1202,7 +1205,8 @@ impl Plugins {
         let mut by_priority: Vec<usize> = (0..list.len()).collect();
         by_priority.sort_by_key(|&i| list[i].priority());
         let defaults = list.iter().flat_map(|p| p.permissions()).collect();
-        Plugins { list, by_priority, defaults }
+        let spent = list.iter().map(|_| Default::default()).collect();
+        Plugins { list, by_priority, defaults, spent, since: parking_lot::Mutex::new(Some(std::time::Instant::now())) }
     }
 
     /// Event order. Monitor plugins come last.
@@ -1213,19 +1217,55 @@ impl Plugins {
     /// Runs a cancellable event: stops at the first plugin that cancels, then lets Monitor
     /// plugins see it if it went through. Monitor results are ignored.
     fn cancellable(&self, mut f: impl FnMut(&dyn Plugin) -> bool) -> bool {
-        let (monitors, rest): (Vec<&dyn Plugin>, Vec<&dyn Plugin>) =
-            self.ordered().partition(|p| p.priority() == Priority::Monitor);
-        let allowed = rest.into_iter().all(&mut f);
+        let (monitors, rest): (Vec<usize>, Vec<usize>) = self.by_priority.iter().partition(|&&i| self.list[i].priority() == Priority::Monitor);
+        let allowed = rest.into_iter().all(|i| self.timed(i, &mut f));
         if allowed {
-            for p in monitors {
-                f(p);
+            for i in monitors {
+                self.timed(i, &mut f);
             }
         }
         allowed
     }
 
-    fn each(&self, f: impl FnMut(&dyn Plugin)) {
-        self.ordered().for_each(f);
+    fn each(&self, mut f: impl FnMut(&dyn Plugin)) {
+        for &i in &self.by_priority {
+            self.timed(i, &mut f);
+        }
+    }
+
+    /// Runs `f` on plugin `i` (in `list` order), adding the time to its /timings.
+    fn timed<T>(&self, i: usize, f: impl FnOnce(&dyn Plugin) -> T) -> T {
+        let start = std::time::Instant::now();
+        let out = f(self.list[i].as_ref());
+        if let Some(s) = self.spent.get(i) {
+            s.fetch_add(start.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        out
+    }
+
+    /// `/timings`: each plugin's time in events since the last reset, busiest first.
+    pub fn timings(&self, reset: bool) -> String {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut since = self.since.lock();
+        let secs = since.map_or(0.0, |t| t.elapsed().as_secs_f64()).max(0.001);
+        let mut rows: Vec<(f64, &str)> = self.list.iter().zip(&self.spent).map(|(p, s)| (s.load(Relaxed) as f64 / 1e6, p.name())).collect();
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut out = format!("§6---- §fPlugin timings, last {:.0} s §6----", secs);
+        if rows.is_empty() {
+            out.push_str("\n§7No plugins loaded");
+        }
+        for (ms, name) in rows {
+            // ms per second of real time: 1000 would be a whole CPU core.
+            let per_sec = ms / secs;
+            let colour = if per_sec >= 50.0 { "§c" } else if per_sec >= 10.0 { "§e" } else { "§a" };
+            out.push_str(&format!("\n{colour}{name}§f: {ms:.1} ms ({per_sec:.2} ms a second, {:.2}% of a tick)", per_sec / 20.0 / 50.0 * 100.0));
+        }
+        if reset {
+            self.spent.iter().for_each(|s| s.store(0, Relaxed));
+            *since = Some(std::time::Instant::now());
+            out.push_str("\n§7Timings reset");
+        }
+        out
     }
 
     /// Another loaded plugin, by name.
@@ -1256,7 +1296,7 @@ impl Plugins {
 
     /// In load order, so a plugin's dependencies start before it.
     pub fn tick(&self, s: &Server) {
-        self.list.iter().for_each(|pl| pl.on_tick(s));
+        (0..self.list.len()).for_each(|i| self.timed(i, |pl| pl.on_tick(s)));
     }
 
     pub fn server_start(&self, s: &Server) {
@@ -2526,6 +2566,29 @@ mod tests {
         fn on_leaves_decay(&self, _: &Server, _: (i32, i32, i32), _: &str) -> bool {
             false
         }
+    }
+
+    struct Slow;
+    impl Plugin for Slow {
+        fn name(&self) -> &str {
+            "slow"
+        }
+        fn on_tick(&self, _: &Server) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn timings_show_the_slow_plugin_first() {
+        let server = Server::new();
+        let plugins = Plugins::new(vec![Box::new(NoBoom), Box::new(Slow)]);
+        plugins.tick(&server);
+        plugins.tnt_prime(&server, (0, 0, 0));
+        let t = plugins.timings(true);
+        let (slow, boom) = (t.find("slow").unwrap(), t.find("noboom").unwrap());
+        assert!(slow < boom, "busiest first: {t}");
+        assert!(t.contains("slow§f: 2") || t.contains("slow§f: 3"), "about 20 ms: {t}");
+        assert!(plugins.timings(false).contains("slow§f: 0.0"), "reset to zero");
     }
 
     struct NoBoom;
