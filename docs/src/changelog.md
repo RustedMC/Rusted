@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+**`/timings`: which plugin is slowing the server**
+- `/timings` lists every plugin with the time it spent handling events, busiest first, in red when it takes a real share of each tick. `/timings reset` starts counting again. Ops and the console only.
+- Works for every kind of plugin: built-in, `.wasm`, Lua and JavaScript.
+
 ## 0.8.0
 
 **Crafting can't be faked**

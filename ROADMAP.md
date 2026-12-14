@@ -175,7 +175,8 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Faster chunk generation, lighting and compression
 - ⏳ Plugins on a compiling engine (wasmtime) if they show up as a bottleneck
 - ⏳ Tick time budgets: the server stays at 20 TPS and sheds work instead of lagging
-- ⏳ Profiling built in: `/timings` showing what each tick spends its time on, with CPU time per plugin
+- ✅ **0.8.1** `/timings` shows CPU time per plugin
+- ⏳ `/timings` also breaks down the server's own tick (world, mobs, redstone)
 
 ### Hosting
 - ⏳ Docker image and a docker-compose example
