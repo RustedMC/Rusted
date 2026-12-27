@@ -98,7 +98,7 @@ pub fn load(server: &Server) {
 
 fn save(list: &[Extra]) {
     let text: String = list.iter().map(|w| format!("{} {} {} {}\n", w.name, w.dim, w.kind, w.seed)).collect();
-    if let Err(e) = std::fs::write(file(), text) {
+    if let Err(e) = crate::saves::write_atomic(file(), text) {
         println!("failed to save worlds.txt: {e}");
     }
 }
@@ -146,7 +146,11 @@ pub fn swap_inventory(name: &str, inv: &mut crate::inventory::Inventory, from: u
         return false;
     }
     let path = |g: u8| crate::saves::player_path(name).with_extension(format!("inv{g}"));
-    let _ = std::fs::create_dir_all("players").and_then(|()| std::fs::write(path(a), inv.to_bytes()));
+    // Not saved: keep carrying it, rather than losing it.
+    if let Err(e) = std::fs::create_dir_all("players").and_then(|()| crate::saves::write_atomic(path(a), inv.to_bytes())) {
+        println!("{name}: failed to save the inventory for another world: {e}");
+        return false;
+    }
     *inv = std::fs::read(path(b)).ok().and_then(|bytes| crate::inventory::Inventory::from_bytes(&bytes)).unwrap_or_default();
     true
 }

@@ -25,6 +25,8 @@ These are Rusted's own:
 - `/pl` lists loaded plugins
 - `/ver` shows the Rusted version
 - `/perf` shows TPS, memory and what's taking time (`/perf parts` for more)
+- `/backup` backs up the world and players now, `/backup list` shows the backups, and `/backup restore <name>`
+  puts one back at the next start (what it replaces is kept in `backups/`)
 - `/timings` shows how much time each plugin takes (`/timings reset` starts over)
 - `/mv` makes extra worlds, like Multiverse: `/mv create skyblock void`, `/mv tp skyblock`,
   `/mv list`. Types are `void`, `flat` and `normal` (add a seed after it). Each extra world

@@ -7,9 +7,16 @@ use players::Event;
 type CommandRequest = <Protocol as ProtoVersionPackets>::CommandRequestPacket;
 type Text = <Protocol as ProtoVersionPackets>::TextPacket;
 
+/// Longest chat message (the client's own limit) and command line taken.
+const MAX_CHAT: usize = 512;
+const MAX_COMMAND: usize = 4096;
+
 impl Session {
     pub(super) async fn on_command_request(&mut self, cmd: &CommandRequest) {
-        let mut line = cmd.command.trim().trim_start_matches('/').to_string();
+        if !self.may_talk().await {
+            return;
+        }
+        let mut line: String = cmd.command.trim().trim_start_matches('/').chars().filter(|c| !c.is_control()).take(MAX_COMMAND).collect();
         if let Some(me) = self.server.get(self.id) && !self.server.plugins.command_preprocess(&self.server, &me, &mut line) {
             return;
         }
@@ -36,8 +43,16 @@ impl Session {
         }
     }
 
-    pub(super) fn on_chat(&mut self, text: Text) {
-        let TextPacketType::Chat { mut message, .. } = text.message_type else { return };
+    pub(super) async fn on_chat(&mut self, text: Text) {
+        let TextPacketType::Chat { message, .. } = text.message_type else { return };
+        if !self.may_talk().await {
+            return;
+        }
+        // No line breaks: they'd fake other lines in the chat and the console.
+        let mut message: String = message.chars().filter(|c| !c.is_control()).take(MAX_CHAT).collect();
+        if message.trim().is_empty() {
+            return;
+        }
         if let Some(me) = self.server.get(self.id) && !self.server.plugins.chat(&self.server, &me, &mut message) {
             return;
         }
@@ -75,6 +90,7 @@ impl Session {
         };
         if !reply.is_empty() {
             match reply_to {
+                Some(0) => println!("{}", crate::strip_colors(&reply)),
                 Some(to) => {
                     let _ = self.server.events.send(Event::Tell { to, message: reply });
                 }

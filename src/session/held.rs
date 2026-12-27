@@ -10,6 +10,7 @@ impl Session {
         // Let go of a drawn bow or raised trident (PNX ItemBow/ItemTrident.onRelease).
         let slot = self.selected_slot as usize;
         let Some(started) = self.drawing.take() else { return };
+        self.movement.trust(4.0); // a riptide trident throws them on release
         let Some(st) = self.inv.held(slot).cloned() else { return };
         let held = items::name_of(st.item.id).unwrap_or("");
         let Some(me) = self.server.get(self.id) else { return };

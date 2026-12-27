@@ -138,17 +138,19 @@ fn entry_int(block: i32, key: &str) -> i32 {
     }
 }
 
-/// Game ticks mining `block` takes (vanilla/PNX Block.calculateBreakTime): hardness x 1.5 s,
-/// x 5 when the block needs a pickaxe and this isn't one; the right tool divides by its speed
-/// (+ efficiency^2 + 1), haste speeds it up 20% a level. Sent as the crack animation's speed,
-/// so it has to match the client's own timer or the cracks finish before the block breaks.
-pub fn break_ticks(block: i32, tool: Option<&str>, efficiency: i16, haste: Option<i32>) -> i32 {
+/// Whether `block` is in our hardness table, so its break time can be held against a player.
+pub fn known_hardness(block: i32) -> bool {
+    hardness(block).is_some()
+}
+
+/// A block's hardness, None for the ones not listed here (treated as 1).
+fn hardness(block: i32) -> Option<f32> {
     let n = crate::blocks::entry(block).map_or("", |e| e.name.as_str()).trim_start_matches("minecraft:");
-    let hardness: f32 = match n {
+    Some(match n {
         _ if crate::custom::block(block).is_some() => crate::custom::block(block).map_or(1.5, |b| b.hardness),
         "obsidian" | "crying_obsidian" | "respawn_anchor" => 50.0,
         "ancient_debris" => 30.0,
-        "bedrock" | "barrier" | "end_portal_frame" => return i32::MAX / 2,
+        "bedrock" | "barrier" | "end_portal_frame" => f32::INFINITY,
         "ender_chest" => 22.5,
         "iron_block" | "diamond_block" | "emerald_block" | "netherite_block" | "anvil" | "chipped_anvil" | "damaged_anvil" | "enchanting_table" => 5.0,
         "gold_block" | "redstone_block" | "lapis_block" | "copper_block" | "coal_block" | "hopper" | "iron_bars" | "iron_door" | "iron_trapdoor" | "mob_spawner" | "observer" | "end_stone" => 3.0,
@@ -183,8 +185,20 @@ pub fn break_ticks(block: i32, tool: Option<&str>, efficiency: i16, haste: Optio
         "snow" => 0.2,
         "snow_layer" => 0.1,
         n if crate::overworld::feature::blocks::is_plant(block) || n.contains("torch") || n.contains("sapling") || n == "redstone_wire" => 0.0,
-        _ => 1.0,
-    };
+        _ => return None,
+    })
+}
+
+/// Game ticks mining `block` takes (vanilla/PNX Block.calculateBreakTime): hardness x 1.5 s,
+/// x 5 when the block needs a pickaxe and this isn't one; the right tool divides by its speed
+/// (+ efficiency^2 + 1), haste speeds it up 20% a level. Sent as the crack animation's speed,
+/// so it has to match the client's own timer or the cracks finish before the block breaks.
+pub fn break_ticks(block: i32, tool: Option<&str>, efficiency: i16, haste: Option<i32>) -> i32 {
+    let n = crate::blocks::entry(block).map_or("", |e| e.name.as_str()).trim_start_matches("minecraft:");
+    let hardness = hardness(block).unwrap_or(1.0);
+    if hardness == f32::INFINITY {
+        return i32::MAX / 2;
+    }
     if hardness == 0.0 {
         return 0;
     }

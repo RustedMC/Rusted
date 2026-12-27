@@ -113,6 +113,11 @@ pub struct Inventory {
     pub traded: Vec<(usize, i32, i32)>,
 }
 
+/// A stack's item name and aux, the way recipes compare them.
+fn named(s: &Stack) -> Option<(&'static str, i16)> {
+    Some((crate::items::name_of(s.item.id)?, s.item.aux_value as i16))
+}
+
 impl Default for Inventory {
     fn default() -> Self {
         Self {
@@ -584,30 +589,44 @@ impl Inventory {
         true
     }
 
-    /// The crafting grid as 3x3 rows: the table's 3x3 if it holds anything, else the
-    /// inventory's 2x2 in the top-left corner.
-    fn grid(&self) -> [Option<&Stack>; 9] {
-        let table = &self.craft[4..13];
-        if table.iter().any(Option::is_some) {
-            std::array::from_fn(|i| table[i].as_ref())
-        } else {
-            let mut g = [None; 9];
-            for (i, at) in [0, 1, 3, 4].into_iter().enumerate() {
-                g[at] = self.craft[i].as_ref();
-            }
-            g
+    /// Takes a craft's ingredients (UI grid slot, count) and returns true: the client's own
+    /// Consume actions then change nothing. In creative it's left to the client, as before.
+    /// Slots that are empty or short give what they have; the caller checked what's needed.
+    fn pay(&mut self, take: &[(usize, i32)]) -> bool {
+        if self.creative {
+            return false;
         }
+        for &(i, n) in take {
+            let slot = &mut self.craft[i];
+            if let Some(s) = slot.as_mut() {
+                s.count = (s.count as i32 - n).max(0) as i8;
+                if s.count == 0 {
+                    *slot = None;
+                }
+            }
+        }
+        true
     }
 
-    /// Whether the grid holds what crafting-table recipe `id` needs, `times` over. Recipes
-    /// that aren't grid recipes pass here.
-    fn grid_allows(&self, id: u32, times: i8) -> bool {
-        let g = self.grid();
-        let named: [Option<(&str, i16)>; 9] = std::array::from_fn(|i| g[i].and_then(|s| Some((crate::items::name_of(s.item.id)?, s.item.aux_value as i16))));
-        match crate::recipes::get().grid_holds(id, &named) {
-            None => true,
-            Some(fits) => fits && g.iter().flatten().all(|s| s.count >= times),
+    /// UI slots of the crafting grid in use that hold something: the table's 3x3 if it has
+    /// anything, else the inventory's 2x2.
+    fn grid_slots(&self) -> Vec<usize> {
+        let table: Vec<usize> = (4..13).filter(|&i| self.craft[i].is_some()).collect();
+        if table.is_empty() { (0..4).filter(|&i| self.craft[i].is_some()).collect() } else { table }
+    }
+
+    /// Whether the grid holds what crafting-table recipe `id` needs, `times` over. None for
+    /// recipes that aren't made in the grid.
+    fn grid_allows(&self, id: u32, times: i32) -> Option<bool> {
+        let slots = self.grid_slots();
+        let mut grid = [None; 9];
+        for &i in &slots {
+            // 2x2 slots 0-3 sit in the top-left corner; 4-12 are the 3x3 row by row.
+            let at = if i < 4 { [0, 1, 3, 4][i] } else { i - 4 };
+            grid[at] = self.craft[i].as_ref().and_then(named);
         }
+        let enough = slots.iter().all(|&i| self.craft[i].as_ref().is_some_and(|s| s.count as i32 >= times));
+        crate::recipes::get().grid_holds(id, &grid).map(|fits| fits && enough)
     }
 
     fn remove(&mut self, from: Place, amount: i8) -> bool {
@@ -632,7 +651,13 @@ impl Inventory {
         self.gained_xp = 0;
         // container slots only count while one is open, and only up to its size (27 or 54)
         self.traded.clear();
+        // The server took a craft's ingredients itself, so the client's Consume only reports slots.
         let mut server_consumed = false;
+        // A craft paid for by the client's own Consume actions: (recipe, times), checked at the end.
+        let mut owed: Option<(u32, i32)> = None;
+        let mut used: Vec<(String, i16, i32)> = Vec::new();
+        // Outputs of a recipe that makes several things, handed out by Create.
+        let mut outputs: Vec<Option<(NetworkItemStackDescriptorV2, i32)>> = Vec::new();
         let open_len = self.open.as_ref().map_or(0, Vec::len);
         let valid = move |p: Option<Place>| p.filter(|p| !matches!(p, Place::Open(i) if *i >= open_len));
         // (client's container, slot, place) for everything we need to report back
@@ -646,6 +671,8 @@ impl Inventory {
         let mut ok = true;
         for action in &req.actions {
             ok &= match action {
+                // The creative menu is for creative players only.
+                ItemStackRequestActionType::CraftCreative { .. } if !self.creative => false,
                 ItemStackRequestActionType::CraftCreative { creative_item_network_id, .. } => {
                     match creative(*creative_item_network_id) {
                         Some(item) => {
@@ -693,9 +720,9 @@ impl Inventory {
                     }
                     None => false,
                 },
-                // after a trade the server already took the payment (PNX markServerConsumed)
-                ItemStackRequestActionType::Consume { source, .. }
-                    if server_consumed && matches!(place_of(source), Some(Place::Craft(TRADE_A | TRADE_B))) =>
+                // after a craft or trade the server already took the payment (PNX markServerConsumed)
+                ItemStackRequestActionType::Consume { source, .. } | ItemStackRequestActionType::Destroy { source, .. }
+                    if server_consumed && matches!(place_of(source), Some(Place::Craft(_))) =>
                 {
                     touch(source, place_of(source).unwrap());
                     true
@@ -704,18 +731,22 @@ impl Inventory {
                 | ItemStackRequestActionType::Consume { amount, source } => match valid(place_of(source)) {
                     Some(from) => {
                         touch(source, from);
+                        if let Some(s) = self.at(from).as_ref()
+                            && matches!(action, ItemStackRequestActionType::Consume { .. })
+                        {
+                            used.push((crate::items::name_of(s.item.id).unwrap_or("").to_string(), s.item.aux_value as i16, *amount as i32));
+                        }
                         self.remove(from, *amount)
                     }
                     None => false,
                 },
-                // TODO: check the grid against the recipe shape (anti-cheat). For now the client's
-                // Consume actions still have to take real items from the grid.
                 // enchanting table, using the option ids we sent
                 ItemStackRequestActionType::CraftRecipe { recipe_network_id, .. } if self.offers.iter().any(|o| o.0 == *recipe_network_id) => {
                     let offer = self.offers.iter().find(|o| o.0 == *recipe_network_id).unwrap().1.clone();
                     let lapis = self.craft[ENCHANT_LAPIS].as_ref().filter(|s| crate::items::name_of(s.item.id) == Some("minecraft:lapis_lazuli")).map_or(0, |s| s.count as i32);
                     match self.craft[ENCHANT_INPUT].clone() {
                         Some(input) if self.creative || (self.levels >= offer.level && lapis >= offer.cost) => {
+                            server_consumed = self.pay(&[(ENCHANT_INPUT, 1), (ENCHANT_LAPIS, offer.cost)]);
                             let net_id = self.fresh_id();
                             self.created = Some(Stack { item: crate::tables::enchanted(&input.item, &offer), count: 1, net_id });
                             self.spent_levels = if self.creative { 0 } else { offer.cost };
@@ -773,7 +804,8 @@ impl Inventory {
                     if crate::recipes::get().smithing.contains_key(recipe_network_id) || crate::recipes::get().trims.contains(recipe_network_id) =>
                 {
                     let r = crate::recipes::get();
-                    match self.craft[SMITH_INPUT].clone() {
+                    let [t, b, m] = [SMITH_TEMPLATE, SMITH_INPUT, SMITH_MATERIAL].map(|i| self.craft[i].as_ref().and_then(named));
+                    match self.craft[SMITH_INPUT].clone().filter(|_| r.smiths(*recipe_network_id, t, b, m)) {
                         Some(base) => {
                             let item = match r.smithing.get(recipe_network_id) {
                                 Some(result) => {
@@ -795,6 +827,7 @@ impl Inventory {
                                     out
                                 }
                             };
+                            server_consumed = self.pay(&[(SMITH_TEMPLATE, 1), (SMITH_INPUT, 1), (SMITH_MATERIAL, 1)]);
                             let net_id = self.fresh_id();
                             self.created = Some(Stack { item, count: 1, net_id });
                             true
@@ -809,6 +842,7 @@ impl Inventory {
                     let has_pattern_item = self.craft[LOOM_PATTERN].is_some();
                     match banner.zip(dye).and_then(|(b, d)| crate::tables::loom(b, d, pattern_id, has_pattern_item)) {
                         Some(item) => {
+                            server_consumed = self.pay(&[(LOOM_BANNER, 1), (LOOM_DYE, 1)]);
                             let net_id = self.fresh_id();
                             self.created = Some(Stack { item, count: 1, net_id });
                             true
@@ -816,11 +850,12 @@ impl Inventory {
                         None => false,
                     }
                 }
-                // The beacon's payment slot needs an ingot or gem; the Consume after this uses it up.
+                // The beacon's payment slot needs an ingot or gem.
                 ItemStackRequestActionType::ScreenBeaconPayment { primary_effect, secondary_effect } => {
                     let paid = self.craft[BEACON_PAYMENT].as_ref().and_then(|s| crate::items::name_of(s.item.id)).is_some_and(|n| crate::beacon::PAYMENT.contains(&n));
                     if paid {
                         self.beacon = Some((*primary_effect, *secondary_effect));
+                        server_consumed = self.pay(&[(BEACON_PAYMENT, 1)]);
                     }
                     paid
                 }
@@ -830,6 +865,7 @@ impl Inventory {
                     let extra = self.craft[CARTO_EXTRA].as_ref().map(|s| &s.item);
                     match self.craft[CARTO_INPUT].as_ref().and_then(|s| crate::tables::cartography(&s.item, extra)) {
                         Some((item, count)) => {
+                            server_consumed = self.pay(&[(CARTO_INPUT, 1), (CARTO_EXTRA, 1)]);
                             let net_id = self.fresh_id();
                             self.created = Some(Stack { item, count, net_id });
                             true
@@ -842,9 +878,12 @@ impl Inventory {
                     let rename = usize::try_from(*filtered_strings_index).ok().and_then(|i| req.strings_to_filter.get(i)).map(String::as_str);
                     let material = self.craft[ANVIL_MATERIAL].as_ref().map(|s| (&s.item, s.count));
                     match self.craft[ANVIL_INPUT].as_ref().and_then(|t| crate::tables::anvil(&t.item, material, rename)) {
-                        Some((item, _, cost)) if self.creative || (cost < 40 && self.levels >= cost) => {
+                        Some((item, material, cost)) if self.creative || (cost < 40 && self.levels >= cost) => {
+                            // Renaming a stack renames all of it.
+                            let count = self.craft[ANVIL_INPUT].as_ref().map_or(1, |s| s.count);
+                            server_consumed = self.pay(&[(ANVIL_INPUT, count as i32), (ANVIL_MATERIAL, material as i32)]);
                             let net_id = self.fresh_id();
-                            self.created = Some(Stack { item, count: 1, net_id });
+                            self.created = Some(Stack { item, count, net_id });
                             self.spent_levels = if self.creative { 0 } else { cost };
                             true
                         }
@@ -856,6 +895,7 @@ impl Inventory {
                     let b = self.craft[GRIND_EXTRA].as_ref().map(|s| &s.item);
                     match crate::tables::grindstone(a, b) {
                         Some((item, xp)) => {
+                            server_consumed = self.pay(&[(GRIND_INPUT, 1), (GRIND_EXTRA, 1)]);
                             let net_id = self.fresh_id();
                             self.created = Some(Stack { item, count: 1, net_id });
                             self.gained_xp = xp;
@@ -864,26 +904,74 @@ impl Inventory {
                         None => false,
                     }
                 }
-                // Crafting table recipes: the grid must really hold the ingredients, enough for
-                // every craft asked for (the client could name any recipe otherwise).
-                ItemStackRequestActionType::CraftRecipe { recipe_network_id, number_of_requested_crafts }
-                | ItemStackRequestActionType::CraftRecipeAuto { recipe_network_id, number_of_requested_crafts, .. }
-                    if !self.creative && !self.grid_allows(*recipe_network_id, (*number_of_requested_crafts).max(1) as i8) =>
-                {
-                    false
-                }
                 ItemStackRequestActionType::CraftRecipe { recipe_network_id, number_of_requested_crafts }
                 | ItemStackRequestActionType::CraftRecipeAuto { recipe_network_id, number_of_requested_crafts, .. } => {
-                    match crate::recipes::get().crafted(*recipe_network_id).or_else(|| firework(&self.craft)) {
-                        Some((item, n)) => {
-                            let net_id = self.fresh_id();
-                            let count = (n as i16 * (*number_of_requested_crafts).max(1) as i16).min(64) as i8;
-                            self.created = Some(Stack { item, count, net_id });
+                    let r = crate::recipes::get();
+                    let (id, times) = (*recipe_network_id, (*number_of_requested_crafts as u8).max(1) as i32);
+                    let auto = matches!(action, ItemStackRequestActionType::CraftRecipeAuto { .. });
+                    let known = r.crafted(id);
+                    let rocket = if known.is_none() { firework(&self.craft) } else { None };
+                    // Survival crafts have to be paid for: the client could name any recipe.
+                    let paid = if self.creative {
+                        true
+                    } else if rocket.is_some() {
+                        let all: Vec<(usize, i32)> = (0..CRAFT_SLOTS).filter(|&i| self.craft[i].is_some()).map(|i| (i, times)).collect();
+                        server_consumed = self.pay(&all);
+                        server_consumed
+                    } else if auto {
+                        // From the recipe book: the items come straight from the inventory.
+                        owed = Some((id, times));
+                        true
+                    } else if let Some(cuts) = r.cuts(id, self.craft[0].as_ref().and_then(named)) {
+                        server_consumed = cuts && self.pay(&[(0, times)]);
+                        server_consumed
+                    } else {
+                        match self.grid_allows(id, times) {
+                            Some(true) => {
+                                let slots: Vec<(usize, i32)> = self.grid_slots().into_iter().map(|i| (i, times)).collect();
+                                server_consumed = self.pay(&slots);
+                                server_consumed
+                            }
+                            Some(false) => false,
+                            None => {
+                                owed = Some((id, times));
+                                true
+                            }
+                        }
+                    };
+                    match known.or(rocket) {
+                        Some((mut item, n)) if paid => {
+                            // A dyed shulker box keeps what's in it.
+                            let shulker = |i: i16| crate::items::name_of(i).is_some_and(|n| n.ends_with("shulker_box"));
+                            if shulker(item.id)
+                                && let Some(old) = backup.4.iter().flatten().find(|s| shulker(s.item.id))
+                            {
+                                item.user_data_buffer = old.item.user_data_buffer.clone();
+                            }
+                            match r.several(id) {
+                                // Several outputs: the client asks for each with Create (PNX).
+                                Some(all) => {
+                                    outputs = all.iter().map(|(i, n)| Some((i.clone(), *n as i32 * times))).collect();
+                                    self.created = None;
+                                }
+                                None => {
+                                    let net_id = self.fresh_id();
+                                    self.created = Some(Stack { item, count: (n as i32 * times).min(64) as i8, net_id });
+                                }
+                            }
                             true
                         }
-                        None => false,
+                        _ => false,
                     }
                 }
+                ItemStackRequestActionType::Create { slot } => match usize::try_from(*slot).ok().and_then(|i| outputs.get_mut(i)).and_then(Option::take) {
+                    Some((item, n)) => {
+                        let net_id = self.fresh_id();
+                        self.created = Some(Stack { item, count: n.min(64) as i8, net_id });
+                        true
+                    }
+                    None => false,
+                },
                 // client just repeats what the craft made, nothing to do
                 #[allow(deprecated)]
                 ItemStackRequestActionType::CraftResults { .. } => true,
@@ -893,6 +981,8 @@ impl Inventory {
                 break;
             }
         }
+        // Crafted without giving up the ingredients: undo it.
+        ok &= owed.is_none_or(|(id, times)| self.creative || crate::recipes::get().covers(id, times, &used));
         // creative output slot is scratch space, never leave stuff in it
         self.last_created = self.created.take().filter(|_| ok).and_then(|s| crate::items::name_of(s.item.id)).map(str::to_string);
 
@@ -971,12 +1061,49 @@ mod tests {
         for i in 0..4 {
             inv.craft[i] = Some(Stack { item: it("minecraft:oak_planks"), count: 2, net_id: 0 });
         }
-        assert!(inv.grid_allows(table, 1));
-        assert!(inv.grid_allows(table, 2), "two of each: two tables");
-        assert!(!inv.grid_allows(table, 3), "not three");
-        assert!(!inv.grid_allows(diamond_block, 1), "planks don't make a diamond block");
+        assert_eq!(inv.grid_allows(table, 1), Some(true));
+        assert_eq!(inv.grid_allows(table, 2), Some(true), "two of each: two tables");
+        assert_eq!(inv.grid_allows(table, 3), Some(false), "not three");
+        assert_eq!(inv.grid_allows(diamond_block, 1), Some(false), "planks don't make a diamond block");
+        // The whole request: craft and take, without ever saying the planks are used up.
+        let craft = |id: u32, times: i8| {
+            request(vec![
+                ItemStackRequestActionType::CraftRecipe { recipe_network_id: id, number_of_requested_crafts: times as _ },
+                ItemStackRequestActionType::Take { amount: 1, source: at(ContainerEnumName::CreatedOutputContainer, 50), destination: at(ContainerEnumName::HotbarContainer, 0) },
+            ])
+        };
+        assert!(success(&inv.handle(&craft(table, 1), |_| None)));
+        assert!(inv.craft[..4].iter().all(|s| s.as_ref().is_some_and(|s| s.count == 1)), "the server took the planks");
+        inv.slots[0] = None;
+        assert!(success(&inv.handle(&craft(table, 1), |_| None)));
+        assert!(inv.craft.iter().all(Option::is_none));
+        inv.slots[0] = None;
+        assert!(!success(&inv.handle(&craft(table, 1), |_| None)), "nothing left to craft from");
+        for i in 0..4 {
+            inv.craft[i] = Some(Stack { item: it("minecraft:oak_planks"), count: 2, net_id: 0 });
+        }
+        assert!(!success(&inv.handle(&craft(table, -56), |_| None)), "200 crafts from two of each");
+        // The recipe book takes from the inventory: it has to say so, and really have it.
+        let auto = |consume: bool| {
+            let mut a = vec![ItemStackRequestActionType::CraftRecipeAuto { recipe_network_id: table, number_of_requested_crafts: 1, ingredients: vec![] }];
+            if consume {
+                a.push(ItemStackRequestActionType::Consume { amount: 4, source: at(ContainerEnumName::HotbarContainer, 3) });
+            }
+            a.push(ItemStackRequestActionType::Take { amount: 1, source: at(ContainerEnumName::CreatedOutputContainer, 50), destination: at(ContainerEnumName::HotbarContainer, 0) });
+            request(a)
+        };
+        inv.set_slot(3, it("minecraft:oak_planks"), 6);
+        assert!(!success(&inv.handle(&auto(false), |_| None)), "book craft for free");
+        assert!(success(&inv.handle(&auto(true), |_| None)), "book craft, paid");
+        assert_eq!(inv.slots[3].as_ref().map(|s| s.count), Some(2));
+        // The creative menu in survival.
+        let menu = request(vec![ItemStackRequestActionType::CraftCreative { creative_item_network_id: 1, number_of_requested_crafts: 1 }]);
+        assert!(!success(&inv.handle(&menu, |_| Some(it("minecraft:diamond_block")))));
+        inv.creative = true;
+        assert!(success(&inv.handle(&menu, |_| Some(it("minecraft:diamond_block")))));
+        inv.creative = false;
         inv.craft[0] = Some(Stack { item: it("minecraft:dirt"), count: 2, net_id: 0 });
-        assert!(!inv.grid_allows(table, 1), "one dirt in the mix");
+        assert_eq!(inv.grid_allows(table, 1), Some(false), "one dirt in the mix");
     }
 
     #[test]
@@ -1010,7 +1137,7 @@ mod tests {
 
     #[test]
     fn creative_take_then_place_in_hotbar() {
-        let mut inv = Inventory::default();
+        let mut inv = Inventory { creative: true, ..Inventory::default() };
         // same as the PNX recording: craft creative, take 64 to cursor
         let r = inv.handle(
             &request(vec![

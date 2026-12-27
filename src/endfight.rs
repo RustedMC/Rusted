@@ -30,7 +30,7 @@ fn state() -> (bool, usize) {
 
 fn save(v: (bool, usize)) {
     *STATE.lock() = Some(v);
-    let _ = std::fs::write(path(), format!("{} {}", v.0 as u8, v.1));
+    let _ = crate::saves::write_atomic(path(), format!("{} {}", v.0 as u8, v.1));
 }
 
 /// Starts the fight once when someone enters the End.

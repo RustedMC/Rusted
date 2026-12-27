@@ -214,7 +214,7 @@ pub fn open_vault(server: &Server, pos: (i32, i32, i32), player: &str, held: &st
             return Some(false);
         }
         let text: String = o.iter().map(|(x, y, z, n)| format!("{x} {y} {z} {n}\n")).collect();
-        if let Err(e) = std::fs::write(vault_file(), text) {
+        if let Err(e) = crate::saves::write_atomic(vault_file(), text) {
             println!("failed to save vaults: {e}");
         }
     }

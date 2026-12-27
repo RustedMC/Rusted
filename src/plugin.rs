@@ -1061,6 +1061,12 @@ pub trait Plugin: Send + Sync {
     /// Plugin `name` was loaded (every plugin hears about every plugin, itself included), at startup.
     fn on_plugin_enable(&self, _server: &Server, _name: &str) {}
 
+    /// A player failed an anti-cheat `check`: "reach", "break speed", "speed", "fly" or
+    /// "teleport". Return false to let it pass.
+    fn on_cheat(&self, _server: &Server, _player: &PlayerInfo, _check: &str, _detail: &str) -> bool {
+        true
+    }
+
     /// `/plugins reload`: load yourself again from disk. None for plugins that can't (the ones
     /// compiled into the server).
     fn reload(&self, _server: &Server) -> Option<Result<(), String>> {
@@ -1851,6 +1857,10 @@ impl Plugins {
         self.each(|pl| pl.on_mending_repair(s, player, points));
     }
 
+    pub fn cheat(&self, s: &Server, player: &PlayerInfo, check: &str, detail: &str) -> bool {
+        self.cancellable(|pl| pl.on_cheat(s, player, check, detail))
+    }
+
     pub fn idle_kick(&self, s: &Server, player: &PlayerInfo) -> bool {
         self.cancellable(|pl| pl.on_idle_kick(s, player))
     }
@@ -2492,7 +2502,7 @@ impl Config {
             std::fs::create_dir_all(dir)?;
         }
         let text: String = self.values.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
-        std::fs::write(&self.path, text)
+        crate::saves::write_atomic(&self.path, text)
     }
 }
 

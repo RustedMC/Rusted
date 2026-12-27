@@ -35,6 +35,10 @@ pub struct Config {
     pub enable_rcon: bool,
     pub rcon_port: u16,
     pub rcon_password: String,
+    /// Only players signed in to Xbox can join.
+    pub online_mode: bool,
+    /// Reach, movement and break-time checks.
+    pub anti_cheat: bool,
     /// Players must accept the packs in resource_packs/ to join.
     pub force_resource_packs: bool,
 }
@@ -75,6 +79,11 @@ leave-message=§e{player} left the game
 enable-rcon=false
 rcon.port=25575
 rcon.password=
+# Players must be signed in to Xbox Live, checked with Microsoft. false lets anyone join under any
+# name, operators' names included: only turn it off on a private network.
+online-mode=true
+# Stops impossible movement, reach and block breaking.
+anti-cheat=true
 # Resource packs in the resource_packs/ folder are sent to players. true = they must accept
 # them to join.
 force-resource-packs=false
@@ -157,6 +166,8 @@ fn from_map(defaults: HashMap<String, String>, mut m: HashMap<String, String>) -
         enable_rcon: s("enable-rcon") == "true",
         rcon_port: s("rcon.port").parse().unwrap_or(25575),
         rcon_password: s("rcon.password"),
+        online_mode: s("online-mode") != "false",
+        anti_cheat: s("anti-cheat") != "false",
         force_resource_packs: s("force-resource-packs") == "true",
     }
 }

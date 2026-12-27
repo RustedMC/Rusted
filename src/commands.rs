@@ -40,7 +40,7 @@ impl NameList {
         let changed = if present { names.insert(name.to_lowercase()) } else { names.remove(&name.to_lowercase()) };
         if changed {
             let text: String = names.iter().map(|n| format!("{n}\n")).collect();
-            if let Err(e) = std::fs::write(self.path, text) {
+            if let Err(e) = crate::saves::write_atomic(self.path, text) {
                 println!("failed to save {}: {e}", self.path);
             }
         }
@@ -404,7 +404,7 @@ pub const OP_ONLY: &[&str] = &[
     "setmaxplayers", "spreadplayers", "testforblocks", "tickingarea", "camera", "aimassist", "controlscheme", "ride", "dialogue",
     "kick", "op", "deop", "ban", "unban", "pardon", "ban-ip", "banip", "unban-ip", "pardon-ip", "banlist", "whitelist", "say", "weather", "difficulty", "gamemode", "gm",
     "tp", "teleport", "give", "summon", "effect", "enchant", "xp", "title", "titleraw", "tellraw", "playsound", "stopsound", "camerashake",
-    "transfer", "damage", "setblock", "fill", "clone", "testfor", "locate", "execute", "function", "mv", "multiverse", "testforblock", "toggledownfall", "daylock", "alwaysday", "scoreboard", "time", "gamerule", "kill", "clear", "spawnpoint", "setworldspawn", "stop", "status", "perf", "timings",
+    "transfer", "damage", "setblock", "fill", "clone", "testfor", "locate", "execute", "function", "mv", "multiverse", "testforblock", "toggledownfall", "daylock", "alwaysday", "scoreboard", "time", "gamerule", "kill", "clear", "spawnpoint", "setworldspawn", "stop", "status", "perf", "timings", "backup",
 ];
 
 /// (name, description) for everything we advertise and show in /help.
@@ -440,6 +440,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("clear", "Clears items from your inventory"),
     ("perf", "Shows TPS, MSPT and RAM in a boss bar"),
     ("timings", "Shows how much time each plugin takes"),
+    ("backup", "Backs up the world, or puts a backup back"),
     ("deop", "Revokes operator status"),
     ("difficulty", "Sets the difficulty level"),
     ("effect", "Add or remove status effects"),
@@ -516,7 +517,7 @@ pub fn set_spawn(player: Option<&str>, pos: (f32, f32, f32)) {
     s.insert(player.map_or("*".into(), str::to_lowercase), pos);
     let text: String = s.iter().map(|(n, p)| format!("{n} {} {} {}
 ", p.0, p.1, p.2)).collect();
-    if let Err(e) = std::fs::write(spawn_file(), text) {
+    if let Err(e) = crate::saves::write_atomic(spawn_file(), text) {
         println!("failed to save spawn points: {e}");
     }
 }
@@ -559,7 +560,7 @@ pub fn clear_spawn(player: &str) {
     let mut s = spawns().lock();
     s.remove(&player.to_lowercase());
     let text: String = s.iter().map(|(n, p)| format!("{n} {} {} {}\n", p.0, p.1, p.2)).collect();
-    if let Err(e) = std::fs::write(spawn_file(), text) {
+    if let Err(e) = crate::saves::write_atomic(spawn_file(), text) {
         println!("failed to save spawn points: {e}");
     }
 }
@@ -595,7 +596,7 @@ fn ticking_areas() -> &'static Mutex<Vec<TickingArea>> {
 
 fn save_ticking(areas: &[TickingArea]) {
     let text: String = areas.iter().map(|a| format!("{} {} {} {} {}\n", a.name, a.min.0, a.min.1, a.max.0, a.max.1)).collect();
-    if let Err(e) = std::fs::write(ticking_file(), text) {
+    if let Err(e) = crate::saves::write_atomic(ticking_file(), text) {
         println!("failed to save ticking areas: {e}");
     }
 }
@@ -715,6 +716,69 @@ pub fn started() -> std::time::Instant {
 }
 
 /// Runs a console-safe command. None if it isn't one.
+/// A command from the console, RCON or a plugin. Ones that act on a player (`give`, `gamemode`,
+/// `tp`, `effect`...) run in that player's session; what they answer is printed here.
+pub fn console(server: &Server, args: &[&str]) -> Option<String> {
+    if let Some(r) = run(server, CONSOLE, args) {
+        return Some(r);
+    }
+    let runs = match expand(server, 0, &args.join(" ")) {
+        Ok(runs) => runs,
+        Err(e) => return Some(e),
+    };
+    let mut names = Vec::new();
+    for (to, line) in runs {
+        // 0 is the console itself: nobody was named, so there's nobody to run it for.
+        let Some(p) = server.get(to) else { continue };
+        let _ = server.events.send(Event::RunAs { to, line, reply_to: 0 });
+        names.push(p.name);
+    }
+    (!names.is_empty()).then(|| format!("Running for {}", names.join(", ")))
+}
+
+/// `/backup`, `/backup list`, `/backup restore <name>`.
+fn backup(server: &Server, sender: &str, args: &[&str]) -> String {
+    let level = std::path::Path::new("worlds").join(&crate::config::get().level_name);
+    let root = std::path::Path::new("backups");
+    match args {
+        [] => {
+            // Copying can take a while: off this thread, and tell whoever asked when it's done.
+            let (server, sender) = (server.clone(), sender.to_string());
+            std::thread::spawn(move || {
+                let text = match crate::backup::run(&level, std::path::Path::new("players"), root, crate::config::get().backup_keep) {
+                    Ok(to) => {
+                        server.plugins.backup(&server, &to.display().to_string());
+                        format!("Backed up to {}", to.display())
+                    }
+                    Err(e) => format!("§cBackup failed: {e}"),
+                };
+                match server.find_by_name(&sender) {
+                    Some(id) => server.tell(id, &text),
+                    None => println!("{text}"),
+                }
+            });
+            "Backing up...".into()
+        }
+        ["list"] => {
+            let all = crate::backup::list(&level, root);
+            if all.is_empty() {
+                return "No backups yet".into();
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let rows = all.iter().rev().map(|(t, p)| {
+                let mins = now.saturating_sub(*t) / 60;
+                format!("\n{} ({}h {}m ago)", p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), mins / 60, mins % 60)
+            });
+            format!("Backups, newest first:{}", rows.collect::<String>())
+        }
+        ["restore", name] => match crate::backup::request(&level, root, name) {
+            Ok(()) => format!("{name} will be restored at the next start. Use /stop, then start the server again. The world it replaces is kept in backups/."),
+            Err(e) => format!("§c{e}"),
+        },
+        _ => "§cUse /backup, /backup list or /backup restore <name>".into(),
+    }
+}
+
 pub fn run(server: &Server, sender: &str, args: &[&str]) -> Option<String> {
     let l = lists();
     let reply = match args {
@@ -875,6 +939,7 @@ pub fn run(server: &Server, sender: &str, args: &[&str]) -> Option<String> {
         },
         ["seed"] => format!("Seed: {}", server.world.seed() as i64),
         ["perf", "parts"] => crate::perf::parts_text(),
+        ["backup", rest @ ..] => backup(server, sender, rest),
         ["timings"] => server.plugins.timings(false),
         ["timings", "reset"] => server.plugins.timings(true),
         ["perf"] => match server.find_by_name(sender) {

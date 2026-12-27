@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.2
+
+**Big security update: please update if anyone but your friends can reach your server**
+
+**Before you update**
+- Players now have to be signed in to Xbox Live (`online-mode=true`), checked with Microsoft. The server needs internet access for that. On a private network without it, set `online-mode=false` in `server.properties`.
+
+**Signing in**
+- Before, anyone could join under any name, an operator's included, and get that player's items and powers.
+- At most 15 logins in 10 seconds from one address, and a login that stalls is dropped.
+- Names in other alphabets each get their own save file. Before, names of the same length shared one.
+
+**Free items**
+- Survival players with a modified client could take anything from the creative menu, craft without using up the ingredients, and place blocks they didn't have. All closed: the server takes the ingredients itself and only believes its own inventory.
+- Stonecutters, smithing tables, anvils, looms, grindstones, enchanting, beacons and cartography tables are checked the same way.
+- Crafting from the recipe book works again in survival (0.8.0 broke it), renaming a whole stack in an anvil keeps the whole stack, and dyeing a shulker box keeps its contents.
+
+**Anti-cheat**
+- Impossible reach, block breaking, speed, flying and teleporting are stopped and put back. Lag, knockback, elytra, ice, slime and the like get plenty of room. `anti-cheat=false` turns these off.
+- Survival players can't claim to be flying to avoid fall damage.
+- Plugins get a new event, `on_cheat` (`cheat`), and can let a player through.
+
+**Floods**
+- Chat and commands are limited to about two a second after a short burst (operators aren't), and a client that floods the server with packets is kicked.
+
+**Backups and saves**
+- `/backup` makes a backup now, `/backup list` shows them, and `/backup restore <name>` puts one back at the next start. What it replaces is kept.
+- Backups include the players' inventories. Before, only the world was saved.
+- Every save file is written so that a crash or power cut can't leave it half written, and a damaged player file is kept instead of overwritten.
+
+**Console**
+- `give`, `gamemode`, `tp`, `effect` and other commands that act on a player work from the console, RCON and plugins.
+
 ## 0.8.1
 
 **`/timings`: which plugin is slowing the server**

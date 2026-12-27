@@ -25,7 +25,59 @@ impl Session {
         GO
     }
 
+    /// Checks a move against what's possible. False when it was refused: they're put back
+    /// where they last stood and their movement is ignored until they're there.
+    async fn move_allowed(&mut self, pos: (f32, f32, f32)) -> bool {
+        let near = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2) < 9.0;
+        if let Some((to, at)) = self.set_back {
+            if !near(pos, to) && at.elapsed().as_secs() < 5 {
+                return false;
+            }
+            self.set_back = None;
+        }
+        let Some(me) = self.server.get(self.id) else { return true };
+        if !self.checked() || !survival_like(&self.mode) || self.hp.dead || self.riding.is_some() {
+            self.movement.trust(2.0);
+            return true;
+        }
+        // The server moved them since their last input (teleport, respawn, portal).
+        let Some(last) = self.last_pos.filter(|l| *l == me.pos) else {
+            self.movement.trust(4.0);
+            return true;
+        };
+        let feet = (pos.0, pos.1 - 1.62, pos.2);
+        let state = crate::guard::State {
+            gliding: self.gliding,
+            speed: self.effects.level(effects::SPEED).map_or(0, |a| a + 1),
+            floaty: [effects::SLOW_FALLING, effects::JUMP_BOOST, 24].iter().any(|e| self.effects.level(*e).is_some()), // 24 = levitation
+        };
+        let on_something = crate::guard::supported(&self.server.world, feet);
+        // Slime throws you as high as you fell.
+        if on_something && blocks::entry(self.server.world.get(feet.0.floor() as i32, (feet.1 - 0.5).floor() as i32, feet.2.floor() as i32)).is_some_and(|e| e.name == "minecraft:slime" || e.name == "minecraft:bed") {
+            self.movement.trust(6.0);
+        }
+        let Some(check) = self.movement.check(last, pos, state, on_something) else { return true };
+        if !self.caught(check, &format!("{:.1} {:.1} {:.1} to {:.1} {:.1} {:.1}", last.0, last.1, last.2, pos.0, pos.1, pos.2)) {
+            return true;
+        }
+        let to = self.movement.ground.unwrap_or(last);
+        let mut back = move_player(self.id, to, me.rot, me.head_yaw);
+        if let Protocol::MovePlayerPacket(m) = &mut back {
+            m.position_mode = PlayerPositionMode::Teleport;
+            m.teleport_data = Some(MovePlayerTeleportData { teleportation_cause: 0, source_actor_type: 0 });
+        }
+        let _ = self.conn.send(&[back]).await;
+        self.server.moved(self.id, to, me.rot, me.head_yaw);
+        self.last_pos = Some(to);
+        self.set_back = Some((to, Instant::now()));
+        false
+    }
+
     pub(super) async fn on_input(&mut self, input: &AuthInput) -> Flow {
+        // More inputs than time allows is a sped-up game clock: the extra ones do nothing.
+        if !crate::guard::sane(input.player_position) || !self.inputs.take(INPUT_BURST, INPUTS_PER_SEC) {
+            return GO;
+        }
         if input.move_vector.0.abs() + input.move_vector.1.abs() > 0.01 || self.server.get(self.id).is_some_and(|me| me.rot != input.player_rotation) {
             self.idle = 0;
         }
@@ -61,12 +113,13 @@ impl Session {
                     }
                 }
                 Input::StartFlying | Input::StopFlying => {
-                    self.flying = matches!(flag, Input::StartFlying);
+                    // Only creative and spectators can fly: it turns fall damage off.
+                    self.flying = matches!(flag, Input::StartFlying) && !survival_like(&self.mode);
                     if let Some(me) = self.server.get(self.id) {
                         self.server.plugins.toggle_flight(&self.server, &me, self.flying);
                     }
                 }
-                Input::StartGliding => self.gliding = true,
+                Input::StartGliding => self.gliding = self.inv.held(inventory::ARMOR + 1).and_then(|s| items::name_of(s.item.id)) == Some("minecraft:elytra"),
                 Input::StopGliding => self.gliding = false,
                 Input::StartSprinting | Input::StopSprinting => {
                     self.sprinting = matches!(flag, Input::StartSprinting);
@@ -97,6 +150,9 @@ impl Session {
             }
         }
         let pos = input.player_position;
+        if !self.move_allowed(pos).await {
+            return GO;
+        }
         // Plugins can stop a move (regions, frozen players): send them back to where they were.
         if let (Some(last), Some(me)) = (self.last_pos, self.server.get(self.id))
             && last != pos

@@ -27,6 +27,8 @@ same `key=value` format as vanilla and PNX. Restart the server after editing.
 | `enable-rcon` | `false` | Remote console for hosting panels and tools like `mcrcon` |
 | `rcon.port` | `25575` | TCP port for RCON |
 | `rcon.password` | *(empty)* | Required: RCON won't start without one |
+| `online-mode` | `true` | Players must be signed in to Xbox Live, checked with Microsoft (needs internet). `false` lets anyone join under any name, operators included: private networks only |
+| `anti-cheat` | `true` | Stops impossible movement, reach and block breaking |
 
 ## Console
 

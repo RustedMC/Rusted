@@ -14,11 +14,46 @@ pub(crate) fn play_status(status: PlayStatus) -> Protocol {
     Protocol::PlayStatusPacket(Box::new(PlayStatusPacket { status }))
 }
 
+/// Microsoft's keys for checking sign-ins, fetched once and kept.
+fn xbox_keys() -> Result<std::sync::Arc<bedrock::auth::AuthOIDC>, String> {
+    static KEYS: parking_lot::Mutex<Option<std::sync::Arc<bedrock::auth::AuthOIDC>>> = parking_lot::Mutex::new(None);
+    let mut keys = KEYS.lock();
+    if keys.is_none() {
+        *keys = Some(std::sync::Arc::new(bedrock::auth::AuthOIDC::fetch(&bedrock::auth::http::ureq_agent()).map_err(|e| e.to_string())?));
+    }
+    keys.clone().ok_or_else(|| "no keys".to_string())
+}
+
+/// Gets the sign-in keys at startup, so the first player doesn't wait and problems show early.
+pub(crate) fn prepare() {
+    if !config::get().online_mode {
+        println!("WARNING: online-mode=false. Anyone can join under any name, operators' included.");
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Err(e) = xbox_keys() {
+            println!("Can't reach Microsoft to check who's signing in ({e}). Players can't join until that works, or online-mode=false is set in server.properties.");
+        }
+    });
+}
+
+/// How long a connection may take to log in, and to answer about resource packs.
+const LOGIN_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+const PACKS_TIME: std::time::Duration = std::time::Duration::from_secs(300);
+
 pub(crate) async fn login(
     conn: &mut Connection<Protocol>,
 ) -> Result<Login, Box<dyn std::error::Error + Send + Sync>> {
     let settings = NetworkSettings::default();
-    let options = LoginOptions::default().require_authentication(false);
+    let online = config::get().online_mode;
+    let mut options = LoginOptions::default().require_authentication(online);
+    if online {
+        // Fetching keys blocks: not on an async thread.
+        match tokio::task::spawn_blocking(xbox_keys).await? {
+            Ok(keys) => options = options.oidc(keys),
+            Err(e) => println!("Can't reach Microsoft to check who's signing in ({e}). Players can't join until that works, or online-mode=false is set in server.properties."),
+        }
+    }
 
     let Protocol::RequestNetworkSettingsPacket(request) = recv_one(conn).await? else {
         return Err("expected a network settings request".into());
@@ -55,7 +90,16 @@ pub(crate) async fn login(
     };
     check_protocol(packet.client_network_version, PROTOCOL)?;
 
-    let login = options.verify(&packet.connection_request)?;
+    let request = packet.connection_request.clone();
+    let verified = tokio::task::spawn_blocking(move || options.verify_refreshing(&request, &bedrock::auth::http::ureq_agent())).await?;
+    let login = match verified {
+        Ok(login) => login,
+        Err(e) => {
+            let _ = conn.send(&[disconnect_packet(players::Kick::Kicked, "You need to be signed in to Xbox Live to join this server.")]).await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            return Err(format!("not signed in: {e}").into());
+        }
+    };
     // NetherNet is already encrypted end to end (DTLS) and 1.26 clients skip the handshake on
     // it; plain RakNet (UDP) gets the vanilla AES handshake so it isn't readable on the wire.
     if matches!(conn.get_transport_conn(), bedrock::network::tokio::transport::TransportLayerConnection::RakNet(_)) {
@@ -76,7 +120,12 @@ pub(crate) async fn login(
 pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: players::Server) {
 
     let mut conn = unknown_conn.into_ver::<Protocol>();
-    let login = match login(&mut conn).await {
+    let ip = conn.get_socket_addr().ip();
+    if !crate::guard::login_allowed(ip) {
+        conn.close().await;
+        return;
+    }
+    let login = match tokio::time::timeout(LOGIN_TIME, login(&mut conn)).await.unwrap_or_else(|_| Err("took too long".into())) {
         Ok(login) => login,
         Err(error) => {
             println!("Login failed: {error}");
@@ -130,7 +179,7 @@ pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: play
     // then the stack, until it says it's done (vanilla's handshake order).
     let packs = crate::packs::all();
     let required = config::get().force_resource_packs && !packs.is_empty();
-    conn.send(&[Protocol::ResourcePacksInfoPacket(Box::new(ResourcePacksInfoPacket {
+    if conn.send(&[Protocol::ResourcePacksInfoPacket(Box::new(ResourcePacksInfoPacket {
         resource_pack_required: required,
         has_addon_packs: false,
         has_scripts: false,
@@ -151,7 +200,10 @@ pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: play
         }).collect(),
     }))])
     .await
-    .unwrap();
+    .is_err()
+    {
+        return;
+    }
     let stack = Protocol::ResourcePackStackPacket(Box::new(ResourcePackStackPacket {
         texture_pack_required: required,
         addon_list: packs.iter().map(|p| bedrock::protocol::v898::packets::PackEntry { id: p.uuid.to_string(), version: p.version.clone(), sub_pack_name: String::new() }).collect(),
@@ -160,7 +212,7 @@ pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: play
         include_editor_packs: false,
     }));
     'packs: loop {
-        let Ok(batch) = conn.recv().await else { return };
+        let Ok(Ok(batch)) = tokio::time::timeout(PACKS_TIME, conn.recv()).await else { return };
         for packet in batch {
             use bedrock::protocol::v2168::packets::ResourcePackClientResponsePacket as R;
             match packet {
@@ -212,41 +264,58 @@ pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: play
     }
 
     // 1.26 world clock; PNX sends it before StartGame. Clock id copied from PNX's join.
-    conn.send(&[clock_packet(server.time())]).await.unwrap();
+    if conn.send(&[clock_packet(server.time())]).await.is_err() {
+        return;
+    }
 
-    conn.send(&[Protocol::VoxelShapesPacket(Box::new(VoxelShapesPacket {
+    if conn.send(&[Protocol::VoxelShapesPacket(Box::new(VoxelShapesPacket {
         shapes: vec![],
         names: vec![],
         custom_shape_count: 0,
     }))])
     .await
-    .unwrap();
+    .is_err()
+    {
+        return;
+    }
 
     // 1.26.50+ clients need this before StartGame or they fail with "Missing structure data".
-    conn.send(&[Protocol::JigsawStructureDataPacket(Box::new(JigsawStructureDataPacket {
+    if conn.send(&[Protocol::JigsawStructureDataPacket(Box::new(JigsawStructureDataPacket {
         jigsaw_structure_data_tag: jigsaw_structure_data(),
     }))])
     .await
-    .unwrap();
+    .is_err()
+    {
+        return;
+    }
 
     // Entity definitions: the player's physics and inventory come from "minecraft:player".
-    conn.send(&[Protocol::AvailableActorIdentifiersPacket(Box::new(AvailableActorIdentifiersPacket {
+    if conn.send(&[Protocol::AvailableActorIdentifiersPacket(Box::new(AvailableActorIdentifiersPacket {
         actor_info_list: items::actor_identifiers(),
     }))])
     .await
-    .unwrap();
+    .is_err()
+    {
+        return;
+    }
 
-    conn.send(&[Protocol::StartGamePacket(Box::new(start_game_packet(id, &display_name, saved_pos, server.time(), commands::world_spawn(&server), server.world.seed(), start_mode.clone())))])
+    if conn.send(&[Protocol::StartGamePacket(Box::new(start_game_packet(id, &display_name, saved_pos, server.time(), commands::world_spawn(&server), server.world.seed(), start_mode.clone())))])
         .await
-        .unwrap();
+        .is_err()
+    {
+        return;
+    }
 
     // Item definitions must follow StartGame; without them the client has no items at all.
-    conn.send(&[
+    if conn.send(&[
         Protocol::ItemComponentPacket(Box::new(items::registry())),
         Protocol::CreativeContentPacket(Box::new(items::creative())),
     ])
     .await
-    .unwrap();
+    .is_err()
+    {
+        return;
+    }
 
     // Recipes, biome colors, game rules, camera presets, trims: same bytes as vanilla.
     for batch in vanilla::batches() {
@@ -268,11 +337,14 @@ pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: play
         return;
     }
 
-    conn.send(&[Protocol::PlayStatusPacket(Box::new(PlayStatusPacket {
+    if conn.send(&[Protocol::PlayStatusPacket(Box::new(PlayStatusPacket {
         status: PlayStatus::PlayerSpawn,
     }))])
     .await
-    .unwrap();
+    .is_err()
+    {
+        return;
+    }
 
     let identity = login.authentication.identity();
     let me = players::PlayerInfo {

@@ -125,7 +125,7 @@ fn answer(h: &Host, request: &str) -> String {
                 return "too big".into();
             }
             let _ = std::fs::create_dir_all("plugins");
-            match std::fs::write(data_path(&h.name), text) {
+            match crate::saves::write_atomic(data_path(&h.name), text) {
                 Ok(()) => "ok".into(),
                 Err(_) => String::new(),
             }
@@ -377,7 +377,7 @@ impl WasmPlugin {
                 Action::Broadcast(s) => server.broadcast(&s),
                 Action::Console(line) => {
                     let args: Vec<&str> = line.trim().trim_start_matches('/').split_whitespace().collect();
-                    if let Some(r) = crate::commands::run(server, crate::commands::CONSOLE, &args)
+                    if let Some(r) = crate::commands::console(server, &args)
                         && !r.is_empty()
                     {
                         println!("[{}] {r}", self.name);
@@ -1432,6 +1432,10 @@ impl Plugin for WasmPlugin {
             Some("false") => *allowed = false,
             _ => {}
         }
+    }
+
+    fn on_cheat(&self, server: &Server, player: &PlayerInfo, check: &str, detail: &str) -> bool {
+        self.ask(server, json!({ "event": "cheat", "player": player_json(player), "check": check, "detail": detail }))
     }
 
     fn on_plugin_enable(&self, server: &Server, name: &str) {

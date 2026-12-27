@@ -21,6 +21,9 @@ impl Session {
         }
         let slot = self.selected_slot as usize;
         let mob = e.actor_runtime_id as i64;
+        if !self.can_reach_entity(mob) {
+            return;
+        }
         // Armor stands: put on what you hold, or take something back with an empty hand.
         if self.server.mobs.kind_of(mob) == Some(mobs::Kind::ArmorStand) && !matches!(self.mode, GameType::Spectator) {
             let held_stack = self.inv.held(slot).cloned();
@@ -113,6 +116,10 @@ impl Session {
         // Attack (action 1) on a mob or a player.
         let InventoryTransactionData::ItemUseOnEntity(e) = &t.data else { return };
         let target = e.actor_runtime_id as i64;
+        // Nobody clicks more than 20 times a second for long.
+        if !self.hits.take(20.0, 20.0) || !self.can_reach_entity(target) {
+            return;
+        }
         if target != self.id && self.server.get(target).is_some() {
             return self.hit_player(target).await;
         }

@@ -299,7 +299,7 @@ fn save(b: &Board) {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(path, out);
+    let _ = crate::saves::write_atomic(path, out);
 }
 
 /// Stable line id per (objective, holder).

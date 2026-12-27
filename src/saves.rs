@@ -2,9 +2,30 @@
 
 use super::*;
 
-/// players/<name>.dat: eye position (3 x f32), then the inventory.
+/// Writes a file so a crash can't leave it half written: into `<path>.tmp`, then swapped in.
+pub(crate) fn write_atomic(path: impl AsRef<std::path::Path>, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, data).and_then(|()| std::fs::rename(&tmp, path))
+}
+
+/// Writes `path` and waits until it's really on the disk (for files about to be swapped in).
+pub(crate) fn write_synced(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(data)?;
+    f.sync_all()
+}
+
+/// players/<name>.dat: eye position (3 x f32), then the inventory. Letters outside a-z become
+/// `_` plus a code for the whole name, or every such name of the same length would share a file.
 pub(crate) fn player_path(name: &str) -> std::path::PathBuf {
-    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    let mut safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    if !name.is_ascii() {
+        let code = name.to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        safe += &format!("-{code:016x}");
+    }
     std::path::Path::new("players").join(format!("{safe}.dat"))
 }
 
@@ -15,14 +36,17 @@ pub(crate) fn load_player(name: &str, spawn: (f32, f32, f32)) -> ((f32, f32, f32
     match (f(0), f(4), f(8), b.get(12..).and_then(inventory::Inventory::from_bytes)) {
         (Some(x), Some(y), Some(z), Some(inv)) if x.is_finite() && y.is_finite() && z.is_finite() => ((x, y, z), inv),
         _ => {
-            println!("{name}: player save is damaged; starting fresh");
+            // Kept, so an owner can try to recover it: the next save would write over it.
+            let kept = player_path(name).with_extension("damaged");
+            let _ = std::fs::copy(player_path(name), &kept);
+            println!("{name}: player save is damaged; starting fresh (the old file is kept as {})", kept.display());
             fresh
         }
     }
 }
 
 pub(crate) fn save_xp(name: &str, xp: xp::Xp) {
-    let _ = std::fs::create_dir_all("players").and_then(|()| std::fs::write(player_path(name).with_extension("xp"), xp.to_text()));
+    let _ = std::fs::create_dir_all("players").and_then(|()| crate::saves::write_atomic(player_path(name).with_extension("xp"), xp.to_text()));
 }
 
 /// Health, hunger, air, burning, the held slot and active effects, as text lines:
@@ -34,7 +58,7 @@ pub(crate) fn save_state(name: &str, hp: &health::Health, food: &hunger::Hunger,
         t.push_str(&format!("effect {id} {} {}
 ", e.amplifier, e.ticks));
     }
-    let _ = std::fs::create_dir_all("players").and_then(|()| std::fs::write(player_path(name).with_extension("state"), t));
+    let _ = std::fs::create_dir_all("players").and_then(|()| crate::saves::write_atomic(player_path(name).with_extension("state"), t));
 }
 
 /// What `save_state` wrote, if anything.
@@ -64,7 +88,7 @@ pub(crate) fn save_mode(name: &str, mode: &GameType) {
         GameType::Spectator => "spectator",
         _ => "survival",
     };
-    let _ = std::fs::create_dir_all("players").and_then(|()| std::fs::write(player_path(name).with_extension("mode"), m));
+    let _ = std::fs::create_dir_all("players").and_then(|()| crate::saves::write_atomic(player_path(name).with_extension("mode"), m));
 }
 
 pub(crate) fn save_player(name: &str, pos: (f32, f32, f32), inv: &inventory::Inventory) {
@@ -75,7 +99,7 @@ pub(crate) fn save_player(name: &str, pos: (f32, f32, f32), inv: &inventory::Inv
     b.extend(inv.to_bytes());
     let path = player_path(name);
     let tmp = path.with_extension("tmp");
-    let result = std::fs::create_dir_all("players").and_then(|()| std::fs::write(&tmp, &b)).and_then(|()| std::fs::rename(&tmp, &path));
+    let result = std::fs::create_dir_all("players").and_then(|()| write_synced(&tmp, &b)).and_then(|()| std::fs::rename(&tmp, &path));
     if let Err(e) = result {
         println!("{name}: failed to save player: {e}");
     }
@@ -115,4 +139,22 @@ pub(crate) fn after_armor(damage: health::Damage, inv: &inventory::Inventory) ->
 /// Online players' entity ids -> stable pet-owner keys.
 pub(crate) fn owner_keys(server: &players::Server) -> HashMap<i64, i64> {
     server.all().into_iter().map(|p| (p.id, mobs::owner_key(&p.name))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_files_are_their_own() {
+        assert_eq!(player_path("Steve 12"), std::path::Path::new("players/Steve_12.dat"), "old names keep their file");
+        assert_ne!(player_path("\u{65e5}\u{672c}"), player_path("\u{4e2d}\u{56fd}"), "two names, two files");
+        assert!(player_path("../../x").starts_with("players") && !player_path("../../x").to_string_lossy().contains(".."));
+        let f = std::env::temp_dir().join(format!("rusted_atomic_{}.txt", std::process::id()));
+        write_atomic(&f, "one").unwrap();
+        write_atomic(&f, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "two");
+        assert!(!std::path::Path::new(&format!("{}.tmp", f.display())).exists());
+        let _ = std::fs::remove_file(f);
+    }
 }

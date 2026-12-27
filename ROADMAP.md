@@ -125,22 +125,29 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 
 ### Anti-cheat (server-authoritative)
 - ✅ **0.8.0** Crafting checked against the recipe grid
-- ⏳ Inventory actions fully checked: no duping, no items from nowhere
-- ⏳ Movement checked: speed, fly, no-clip, step height, phase through blocks
-- ⏳ Reach and line of sight for hits and block breaking
-- ⏳ Block breaking speed checked against the tool and effects (no nuker or fast break)
-- ⏳ Fast place, auto-clicker and kill-aura limits
-- ⏳ Settings to turn each check up, down or off, and plugin events when one fires
+- ✅ **0.8.2** Items from nowhere: creative menu, crafting, every table, placing
+- ⏳ Duping across a crash (player and chest saves in one step)
+- ✅ **0.8.2** Movement checked: speed, flying, teleporting
+- ⏳ No-clip, step height and phasing through blocks; tighter speed limits
+- ✅ **0.8.2** Reach for hits, clicks and block breaking
+- ⏳ Line of sight for hits and block breaking
+- ✅ **0.8.2** Block breaking speed checked against the tool and effects
+- ⏳ Real hardness for every block (unlisted ones are not checked)
+- ✅ **0.8.2** Hits limited to 20 a second
+- ⏳ Fast place, fast eating and kill-aura detection
+- ✅ **0.8.2** `anti-cheat` setting, and a plugin event when a check fires
+- ⏳ Settings for each check
 
 ### Network and protocol hardening
 - ⏳ Every incoming packet checked for bad values: sizes, counts, positions, ids
-- ⏳ Rate limits per player and per IP: packets, chat, commands, logins
-- ⏳ Protection against login floods, slow connections and oversized packets
+- ✅ **0.8.2** Rate limits: packets, chat, commands, and logins per IP
+- ✅ **0.8.2** Login floods and stalled logins
+- ⏳ Oversized packets, and floods below the login (RakNet)
 - ⏳ Fuzz testing of the packet decoders and the world loader
-- ⏳ A cap on chunk requests and render distance a client can ask for
+- ✅ A cap on the render distance a client can ask for (`view-distance`)
 
 ### Accounts and moderation
-- ⏳ Xbox auth on by default, with offline mode clearly marked as unsafe
+- ✅ **0.8.2** Xbox sign-in required by default, with offline mode clearly marked as unsafe
 - ⏳ Kick, ban and mute by name, XUID, IP and device, with reasons and durations
 - ⏳ Chat filter and command spy hooks for moderators
 - ⏳ A security review of RCON, the plugin sandbox and file paths
@@ -150,11 +157,11 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 ## ⏳ 0.9: never lose a world
 
 ### Saving and data
-- ⏳ Crash-safe saves everywhere: write to a temp file, then swap (already true for some files, made true for all)
+- ✅ **0.8.2** Crash-safe saves everywhere: write to a temp file, then swap
 - ⏳ A checked world format with a version number and upgrades between versions
 - ⏳ Detect and repair corrupted chunks instead of crashing
 - ⏳ Player data, containers, signs, frames and stands all in one consistent save
-- ⏳ Backups that can be restored with one command, and tested restores
+- ✅ **0.8.2** Backups with players included, restored with one command
 - ⏳ Import worlds from vanilla Bedrock (LevelDB) and from PNX
 - ⏳ Export worlds back to vanilla Bedrock
 
@@ -207,7 +214,7 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Hot reload also finds brand-new `.wasm` files
 - ⏳ An async task API: plugins run slow work (files, web requests, big calculations) off the tick and get the result back
 - ⏳ Type definitions for Lua and TypeScript, so editors autocomplete the plugin API
-- ⏳ A clear trust model in the docs: compiled-in Rust plugins can do anything, `.wasm`, Lua and JS plugins are sandboxed
+- ✅ **0.8.2** A clear trust model in the docs: compiled-in Rust plugins can do anything, `.wasm`, Lua and JS plugins are sandboxed
 - ⏳ Inventories and chest menus from runtime, Lua and JavaScript plugins
 - ⏳ Mob queries and control from runtime plugins
 - ⏳ Lua with full string methods and patterns

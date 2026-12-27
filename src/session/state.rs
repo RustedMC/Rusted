@@ -89,9 +89,80 @@ pub(crate) struct Session {
     pub crawling: bool,
     /// Seconds left burning (fire aspect, flame, after leaving lava or fire).
     pub burning: u32,
+    /// Movement checks (guard.rs), and where a refused move was put back to, until they're there.
+    pub movement: crate::guard::Movement,
+    pub set_back: Option<((f32, f32, f32), Instant)>,
+    /// Flood limits: every packet, movement inputs, chat and commands, hits.
+    pub packets: crate::guard::Bucket,
+    pub inputs: crate::guard::Bucket,
+    pub talk: crate::guard::Bucket,
+    pub hits: crate::guard::Bucket,
+    /// Last console line about this player's cheating, so it isn't spammed.
+    pub warned: Option<Instant>,
 }
 
+/// Packets a client may have waiting (a lag spike arrives all at once) and send a second. A
+/// real one sends about 25 a second.
+const PACKET_BURST: f32 = 3000.0;
+const PACKETS_PER_SEC: f32 = 400.0;
+/// Movement inputs: 20 a second, with room for clocks that run fast.
+pub(super) const INPUT_BURST: f32 = 300.0;
+pub(super) const INPUTS_PER_SEC: f32 = 25.0;
+/// Chat lines and commands.
+const TALK_BURST: f32 = 8.0;
+const TALK_PER_SEC: f32 = 2.0;
+
 impl Session {
+    /// Whether this player may chat or run a command now (ops always can). Tells them if not.
+    pub(super) async fn may_talk(&mut self) -> bool {
+        if self.talk.take(TALK_BURST, TALK_PER_SEC) || commands::is_op(&self.name) {
+            return true;
+        }
+        let _ = self.conn.send(&[chat_packet(String::new(), "§cSlow down!".to_string())]).await;
+        false
+    }
+
+    /// Whether the movement, reach and break-time checks apply to this player.
+    pub(super) fn checked(&self) -> bool {
+        config::get().anti_cheat && !matches!(self.mode, GameType::Spectator)
+    }
+
+    /// A check failed. Tells plugins and the console; false when a plugin lets it pass.
+    pub(super) fn caught(&mut self, check: &str, detail: &str) -> bool {
+        if let Some(me) = self.server.get(self.id)
+            && !self.server.plugins.cheat(&self.server, &me, check, detail)
+        {
+            return false;
+        }
+        if self.warned.is_none_or(|t| t.elapsed().as_secs() >= 5) {
+            self.warned = Some(Instant::now());
+            println!("{} failed the {check} check: {detail}", self.name);
+        }
+        true
+    }
+
+    /// Whether this player can touch the block at `p` from where the server knows they are.
+    pub(super) fn can_reach(&mut self, p: (i32, i32, i32)) -> bool {
+        let Some(me) = self.server.get(self.id) else { return false };
+        !self.checked()
+            || crate::guard::reaches_block(me.pos, p, matches!(self.mode, GameType::Creative))
+            || !self.caught("reach", &format!("a block at {p:?} from {:.0} {:.0} {:.0}", me.pos.0, me.pos.1, me.pos.2))
+    }
+
+    /// The same for an entity (mob or player).
+    pub(super) fn can_reach_entity(&mut self, id: i64) -> bool {
+        let Some(me) = self.server.get(self.id) else { return false };
+        let target = match (self.server.mobs.pos_of(id), self.server.get(id)) {
+            (Some(at), _) => Some((at, self.server.mobs.kind_of(id).map_or((1.0, 2.0), |k| k.size()))),
+            (_, Some(p)) => Some(((p.pos.0, p.pos.1 - 1.62, p.pos.2), (0.6, 1.8))),
+            _ => None,
+        };
+        let Some((at, size)) = target else { return true };
+        !self.checked()
+            || crate::guard::reaches_entity(me.pos, at, size, matches!(self.mode, GameType::Creative))
+            || !self.caught("reach", &format!("an entity at {:.0} {:.0} {:.0}", at.0, at.1, at.2))
+    }
+
     /// Sends the intro, joins the server and loads saved state. None if the client went away.
     pub async fn join(
         mut conn: dims::DimConn,
@@ -199,12 +270,24 @@ impl Session {
             swimming: false,
             crawling: false,
             burning: 0,
+            movement: Default::default(),
+            set_back: None,
+            packets: crate::guard::Bucket::full(PACKET_BURST),
+            inputs: crate::guard::Bucket::full(INPUT_BURST),
+            talk: crate::guard::Bucket::full(TALK_BURST),
+            hits: crate::guard::Bucket::full(20.0),
+            warned: None,
         })
     }
 
     pub async fn on_batch(&mut self, batch: Vec<Protocol>) -> Flow {
         let watch = self.server.plugins.has_any();
         for packet in batch {
+            if !self.packets.take(PACKET_BURST, PACKETS_PER_SEC) {
+                println!("{} sent too many packets", self.name);
+                let _ = self.conn.send(&[disconnect_packet(players::Kick::Kicked, "Too many packets")]).await;
+                return END;
+            }
             if watch
                 && let Some(me) = self.server.get(self.id)
                 && !self.server.plugins.packet_receive(&self.server, &me, &crate::plugin::packet_name(&packet))
@@ -235,7 +318,7 @@ impl Session {
                 }
             }
             Protocol::CommandRequestPacket(cmd) => self.on_command_request(&cmd).await,
-            Protocol::TextPacket(text) => self.on_chat(*text),
+            Protocol::TextPacket(text) => self.on_chat(*text).await,
             Protocol::InventoryTransactionPacket(t) if matches!(&t.data, InventoryTransactionData::ItemRelease(r) if r.action_type == 0) => {
                 self.on_release().await;
             }
@@ -331,8 +414,10 @@ impl Session {
             }
             Protocol::ContainerClosePacket(c) => self.on_container_close(c).await,
             Protocol::ItemStackRequestPacket(r) => self.on_stack_request(&r).await,
-            Protocol::MobEquipmentPacket(m) => {
-                self.selected_slot = m.selected_slot.max(0) as u32;
+            // Relayed packets below: a client only speaks for itself, whatever id it wrote.
+            Protocol::MobEquipmentPacket(mut m) => {
+                m.target_runtime_id = ActorRuntimeID(self.id as u64);
+                self.selected_slot = m.selected_slot.clamp(0, 8) as u32;
                 if items::name_of(m.item.id) != Some("minecraft:fishing_rod") {
                     crate::fishing::retract(&self.server, self.id); // put the rod away: the line comes in
                 }
@@ -344,7 +429,8 @@ impl Session {
                 // Others see what we're holding.
                 let _ = self.server.events.send(Event::Relay { from: self.id, packet: Box::new(Protocol::MobEquipmentPacket(m)) });
             }
-            Protocol::AnimatePacket(a) => {
+            Protocol::AnimatePacket(mut a) => {
+                a.target_runtime_id = ActorRuntimeID(self.id as u64);
                 if let Some(me) = self.server.get(self.id)
                     && !self.server.plugins.animation(&self.server, &me, a.action.clone() as i32)
                 {
@@ -358,15 +444,17 @@ impl Session {
             Protocol::PlayerActionPacket(a) => self.on_player_action(&a).await,
             Protocol::BookEditPacket(b) => self.on_book_edit(&b).await,
             // Emotes and skin changes go to everyone else (they were dropped before).
-            Protocol::EmotePacket(e) => {
+            Protocol::EmotePacket(mut e) => {
+                e.actor_runtime_id = ActorRuntimeID(self.id as u64);
                 if let Some(me) = self.server.get(self.id)
                     && self.server.plugins.emote(&self.server, &me, &e.emote_id)
                 {
                     let _ = self.server.events.send(Event::Relay { from: self.id, packet: Box::new(Protocol::EmotePacket(e)) });
                 }
             }
-            Protocol::PlayerSkinPacket(skin) => {
+            Protocol::PlayerSkinPacket(mut skin) => {
                 if let Some(me) = self.server.get(self.id) {
+                    skin.uuid = me.uuid;
                     self.server.plugins.skin_change(&self.server, &me, &skin.new_skin_name);
                 }
                 let _ = self.server.events.send(Event::Relay { from: self.id, packet: Box::new(Protocol::PlayerSkinPacket(skin)) });

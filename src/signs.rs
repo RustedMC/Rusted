@@ -58,7 +58,7 @@ fn parse(text: &str) -> HashMap<Pos, (String, String)> {
 
 fn save(map: &HashMap<Pos, (String, String)>) {
     let text: String = map.iter().map(|(p, (f, b))| format!("{} {} {}\t{}\t{}\n", p.0, p.1, p.2, escape(f), escape(b))).collect();
-    if let Err(e) = std::fs::write(path(), text) {
+    if let Err(e) = crate::saves::write_atomic(path(), text) {
         println!("failed to save signs: {e}");
     }
 }

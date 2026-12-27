@@ -20,8 +20,14 @@ pub struct Recipes {
     pub smithing: HashMap<u32, NetworkItemStackDescriptorV2>,
     /// armor trim recipe net ids
     pub trims: std::collections::HashSet<u32>,
-    /// Crafting table recipes with their inputs, for crafters (players' crafting is matched by the client).
+    /// Crafting table recipes with their inputs, for crafters and to check players' crafting.
     grid: Vec<GridRecipe>,
+    /// Every other recipe's inputs by net id, and whether it's a stonecutter one.
+    other: HashMap<u32, (Vec<Input>, bool)>,
+    /// Every output of recipes that make several things (a cake also gives its buckets back).
+    several: HashMap<u32, Vec<(NetworkItemStackDescriptorV2, i8)>>,
+    /// Smithing transforms' template, base and addition by net id.
+    smithing_needs: HashMap<u32, [Input; 3]>,
 }
 
 /// One input slot: an item (with aux, `None` = any), a tag like `minecraft:planks`, or empty.
@@ -140,7 +146,7 @@ fn to_stack(d: &bedrock::protocol::v2168::types::NetworkItemInstanceDescriptor) 
 pub fn get() -> &'static Recipes {
     static R: OnceLock<Recipes> = OnceLock::new();
     R.get_or_init(|| {
-        let mut r = Recipes { crafting: HashMap::new(), furnace: HashMap::new(), potion_mixes: HashMap::new(), container_mixes: HashMap::new(), smithing: HashMap::new(), trims: Default::default(), grid: vec![] };
+        let mut r = Recipes { crafting: HashMap::new(), furnace: HashMap::new(), potion_mixes: HashMap::new(), container_mixes: HashMap::new(), smithing: HashMap::new(), trims: Default::default(), grid: vec![], other: HashMap::new(), several: HashMap::new(), smithing_needs: HashMap::new() };
         let batch = crate::vanilla::batches().nth(8).expect("crafting data frame");
         let decoded = bedrock::network::codec::decode_packets_each::<crate::Protocol>(
             batch, None, None, usize::MAX, bedrock::network::codec::UnreadBytes::Warn,
@@ -151,6 +157,7 @@ pub fn get() -> &'static Recipes {
         };
         for t in &p.smithing_transform_recipes {
             r.smithing.insert(t.network_id, to_stack(&t.result).0);
+            r.smithing_needs.insert(t.network_id, [input(&t.template_ingredient), input(&t.base_ingredient), input(&t.addition_ingredient)]);
         }
         for t in &p.smithing_trim_recipes {
             r.trims.insert(t.network_id);
@@ -164,17 +171,27 @@ pub fn get() -> &'static Recipes {
         for s in p.shaped_recipes.iter().chain(&p.shaped_chemistry_recipes) {
             if let Some(out) = s.production_list.first() {
                 r.crafting.insert(s.network_id, to_stack(out));
+                if s.production_list.len() > 1 {
+                    r.several.insert(s.network_id, s.production_list.iter().map(to_stack).collect());
+                }
                 if s.recipe_tag == "crafting_table" && s.width >= 1 && s.height >= 1 {
                     let shape = Some((s.width as usize, s.height as usize));
                     r.grid.push(GridRecipe { id: s.network_id, shape, inputs: s.ingredients.iter().map(input).collect(), out: to_stack(out) });
+                } else {
+                    r.other.insert(s.network_id, (s.ingredients.iter().map(input).collect(), s.recipe_tag == "stonecutter"));
                 }
             }
         }
         for s in p.shapeless_recipes.iter().chain(&p.shapeless_chemistry_recipes).chain(&p.user_data_shapeless_recipes) {
             if let Some(out) = s.production_list.first() {
                 r.crafting.insert(s.network_id, to_stack(out));
+                if s.production_list.len() > 1 {
+                    r.several.insert(s.network_id, s.production_list.iter().map(to_stack).collect());
+                }
                 if s.recipe_tag == "crafting_table" {
                     r.grid.push(GridRecipe { id: s.network_id, shape: None, inputs: s.ingredient_list.iter().map(input).collect(), out: to_stack(out) });
+                } else {
+                    r.other.insert(s.network_id, (s.ingredient_list.iter().map(input).collect(), s.recipe_tag == "stonecutter"));
                 }
             }
         }
@@ -208,6 +225,49 @@ impl Recipes {
         let mut same = self.grid.iter().filter(|r| r.id == id).peekable();
         same.peek()?;
         Some(same.any(|r| r.fits(grid)))
+    }
+
+    /// Whether `used` (item, aux, count) holds everything recipe `id` needs, `times` over. For
+    /// crafts taken straight from the inventory (the recipe book), where there's no grid to look at.
+    pub fn covers(&self, id: u32, times: i32, used: &[(String, i16, i32)]) -> bool {
+        let Some(inputs) = self.grid.iter().find(|r| r.id == id).map(|r| &r.inputs).or_else(|| self.other.get(&id).map(|o| &o.0)) else { return false };
+        let mut left = used.to_vec();
+        // Exact items first, so a tag doesn't use up something only one input accepts.
+        let (exact, tags): (Vec<&Input>, Vec<&Input>) = inputs.iter().filter(|i| **i != Input::Empty).partition(|i| matches!(i, Input::Item(..)));
+        exact.into_iter().chain(tags).all(|want| {
+            let mut need = times;
+            for (name, aux, n) in left.iter_mut().filter(|(name, aux, _)| want.matches(Some((name.as_str(), *aux)))) {
+                let _ = (&name, &aux);
+                let k = need.min(*n);
+                *n -= k;
+                need -= k;
+            }
+            need == 0
+        })
+    }
+
+    /// The stonecutter recipe `id` cuts `item`. None when `id` isn't a stonecutter recipe.
+    pub fn cuts(&self, id: u32, item: Option<(&str, i16)>) -> Option<bool> {
+        let (inputs, cutter) = self.other.get(&id)?;
+        cutter.then(|| item.is_some() && inputs.iter().any(|i| i.matches(item)))
+    }
+
+    /// Everything recipe `id` makes, when that's more than one thing.
+    pub fn several(&self, id: u32) -> Option<&Vec<(NetworkItemStackDescriptorV2, i8)>> {
+        self.several.get(&id)
+    }
+
+    /// Whether these three items are what smithing recipe `id` (an upgrade or a trim) takes.
+    pub fn smiths(&self, id: u32, template: Option<(&str, i16)>, base: Option<(&str, i16)>, addition: Option<(&str, i16)>) -> bool {
+        if let Some([t, b, a]) = self.smithing_needs.get(&id) {
+            return t.matches(template) && b.matches(base) && a.matches(addition);
+        }
+        let short = |i: Option<(&str, i16)>| i.map_or(String::new(), |i| i.0.trim_start_matches("minecraft:").to_string());
+        let (t, b, a) = (short(template), short(base), short(addition));
+        self.trims.contains(&id)
+            && t.ends_with("_armor_trim_smithing_template")
+            && ["_helmet", "_chestplate", "_leggings", "_boots"].iter().any(|s| b.ends_with(s))
+            && matches!(a.as_str(), "iron_ingot" | "copper_ingot" | "gold_ingot" | "lapis_lazuli" | "emerald" | "diamond" | "netherite_ingot" | "redstone" | "amethyst_shard" | "quartz" | "resin_brick")
     }
 
     /// Brewing result (PNX BrewingRecipe / ContainerRecipe).
@@ -426,6 +486,41 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} of {} recipes fail: {:?}", bad.len(), r.grid.len(), &bad[..bad.len().min(20)]);
+        // Every one also passes when crafted from the recipe book, twice over.
+        for g in &r.grid {
+            let used: Vec<(String, i16, i32)> = g
+                .inputs
+                .iter()
+                .filter_map(|i| match i {
+                    Input::Empty => None,
+                    Input::Item(n, aux) => Some((n.clone(), aux.unwrap_or(0), 2)),
+                    Input::Tag(t) => names.iter().find(|n| in_tag(t, n)).map(|n| (n.clone(), 0, 2)),
+                })
+                .collect();
+            assert!(r.covers(g.id, 2, &used), "{} from the book", g.id);
+            assert!(!r.covers(g.id, 3, &used), "{} needs three of each", g.id);
+        }
+        // Smithing upgrades and stonecutter recipes accept their own ingredients.
+        let pick = |i: &Input| match i {
+            Input::Item(n, a) => (n.clone(), a.unwrap_or(0)),
+            Input::Tag(t) => (names.iter().find(|n| in_tag(t, n)).cloned().unwrap_or_default(), 0),
+            Input::Empty => Default::default(),
+        };
+        assert!(!r.smithing_needs.is_empty());
+        for (id, needs) in &r.smithing_needs {
+            let [t, b, a] = needs.each_ref().map(pick);
+            let s = |i: &(String, i16)| (i.0.clone(), i.1);
+            let (t, b, a) = (s(&t), s(&b), s(&a));
+            assert!(r.smiths(*id, Some((&t.0, t.1)), Some((&b.0, b.1)), Some((&a.0, a.1))), "smithing {id}: {needs:?}");
+            assert!(!r.smiths(*id, None, Some((&b.0, b.1)), Some((&a.0, a.1))), "needs its template");
+        }
+        let cutting: Vec<_> = r.other.iter().filter(|(_, o)| o.1).collect();
+        assert!(cutting.len() > 100, "{} stonecutter recipes", cutting.len());
+        for (id, (inputs, _)) in cutting {
+            let (n, a) = pick(&inputs[0]);
+            assert_eq!(r.cuts(*id, Some((&n, a))), Some(true));
+            assert_eq!(r.cuts(*id, Some(("minecraft:dirt", 0))), Some(false));
+        }
         // and the wrong items don't
         let planks = r.grid.iter().find(|g| crate::items::name_of(g.out.0.id) == Some("minecraft:crafting_table")).unwrap();
         let dirt = Some(("minecraft:dirt", 0));

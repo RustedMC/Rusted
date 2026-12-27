@@ -273,6 +273,7 @@ Each event is JSON. `e.kind()` tells you which one; player events have `player` 
 | `packet_send` | `packet` | cancellable; not sent for chunks, movement and other busy packets |
 | `permission_check` | `player`, `node`, `allowed` | `reply("true")` or `reply("false")` decides |
 | `plugin_enable` | `name` |  |
+| `cheat` | `player`, `check` (reach, break speed, speed, fly, teleport), `detail` | yes (lets it pass) |
 | `book_edit` | `page`, `text` | cancellable |
 | `book_sign` | `title` | cancellable |
 | `frame_place` | `pos`, `item` | cancellable |
@@ -318,6 +319,15 @@ Events whose last field is a value to change (`damage_modify`, `block_drops`, `m
 Actions happen right after your event handler returns, in order. Queries answer straight away.
 The example plugin in `docs/examples/wasm-hello` uses most of these: a once-per-player `/kit`, a
 join counter in saved data and a welcome title.
+
+## Who to trust
+
+- **Rust plugins compiled into the server** can do anything the server can: read and delete files,
+  use the network, run programs. Only build in code you've read or trust.
+- **`.wasm`, Lua and JavaScript plugins are sandboxed.** They can't touch your files, network or
+  other programs. They only have the functions on this page, plus their own saved data.
+- Sandboxed doesn't mean harmless in the game: these plugins can run any command as the console,
+  including `op`, `stop` and `ban`. Don't install one from someone you wouldn't make an operator.
 
 ## Reloading
 

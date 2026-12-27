@@ -62,7 +62,7 @@ fn save(maps: &HashMap<i64, MapData>) {
             format!("{id} {} {} {} {} {}\n", m.center.0, m.center.1, m.dim, m.scale, m.locked as u8)
         })
         .collect();
-    if let Err(e) = std::fs::write(file(), text) {
+    if let Err(e) = crate::saves::write_atomic(file(), text) {
         println!("failed to save maps.txt: {e}");
     }
 }
@@ -109,7 +109,7 @@ pub fn lock(id: i64) -> Option<i64> {
 fn save_locked_pixels(id: i64, pixels: &[i32]) {
     let dir = file().with_file_name("maps");
     let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(format!("{id}.locked")), bytes)) {
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| crate::saves::write_atomic(dir.join(format!("{id}.locked")), bytes)) {
         println!("failed to save locked map {id}: {e}");
     }
 }

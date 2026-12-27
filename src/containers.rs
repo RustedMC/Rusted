@@ -535,9 +535,9 @@ impl Containers {
         }
         let tmp = path.with_extension("tmp");
         let state = path.with_extension("state");
-        let result = std::fs::write(&tmp, &b)
+        let result = crate::saves::write_synced(&tmp, &b)
             .and_then(|()| std::fs::rename(&tmp, path))
-            .and_then(|()| std::fs::write(&state, self.state_text()));
+            .and_then(|()| crate::saves::write_atomic(&state, self.state_text()));
         if result.is_err() {
             self.dirty.store(true, Ordering::Relaxed);
         }

@@ -34,6 +34,7 @@ mod sculk;
 mod connect;
 mod rcon;
 mod backup;
+mod guard;
 mod lectern;
 mod loot;
 mod minecart;
@@ -204,6 +205,11 @@ async fn main() {
     println!("Rusted listening on {addr} (RakNet UDP + NetherNet TCP)");
     // Each level lives in worlds/<level-name>/. A world from before levels (./world.dat) moves in.
     let level_dir = std::path::Path::new("worlds").join(&cfg.level_name);
+    match backup::restore_pending(&level_dir, std::path::Path::new("players"), std::path::Path::new("backups")) {
+        Ok(None) => {}
+        Ok(Some(name)) => println!("Restored backup {name}. What it replaced is in backups/, named before-restore."),
+        Err(e) => println!("Could not restore the backup: {e}"),
+    }
     std::fs::create_dir_all(&level_dir).expect("failed to create the world folder");
     let world_path = level_dir.join("world.dat");
     let containers_path = level_dir.join("containers.dat");
@@ -490,6 +496,7 @@ async fn main() {
         });
     }
     rcon::start(server.clone());
+    login::prepare();
     // World backups every backup-interval minutes (the 10 s autosave keeps the files current).
     if config::get().backup_interval > 0
         && let Some(level_dir) = world_path.parent().map(std::path::Path::to_path_buf)
@@ -503,7 +510,7 @@ async fn main() {
                 tick.tick().await;
                 let dir = level_dir.clone();
                 let keep = config::get().backup_keep;
-                match tokio::task::spawn_blocking(move || backup::run(&dir, std::path::Path::new("backups"), keep)).await {
+                match tokio::task::spawn_blocking(move || backup::run(&dir, std::path::Path::new("players"), std::path::Path::new("backups"), keep)).await {
                     Ok(Ok(to)) => {
                         println!("Backed up the world to {}", to.display());
                         server.plugins.backup(&server, &to.display().to_string());
@@ -529,7 +536,7 @@ async fn main() {
                     println!("A plugin stopped that");
                     continue;
                 }
-                match commands::run(&server, commands::CONSOLE, &args) {
+                match commands::console(&server, &args) {
                     Some(r) if r.is_empty() => {}
                     Some(r) => println!("{}", strip_colors(&r)),
                     None => println!("Unknown command. Type \"help\" for help."),

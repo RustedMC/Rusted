@@ -73,7 +73,7 @@ pub fn start(server: Server) {
                             let text = if !server.plugins.rcon_command(&server, &addr.to_string(), line) || !server.plugins.command_event(&server, crate::commands::CONSOLE, &args) {
                                 "Refused by a plugin".to_string()
                             } else {
-                                match crate::commands::run(&server, crate::commands::CONSOLE, &args) {
+                                match crate::commands::console(&server, &args) {
                                     Some(r) => crate::strip_colors(&r),
                                     None => "Unknown command. Type \"help\" for help.".into(),
                                 }

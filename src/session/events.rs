@@ -280,6 +280,7 @@ impl Session {
                 return GO;
             }
             Ok(Event::Damage { to, damage, knock }) if to == self.id => {
+                self.movement.trust(3.0); // the hit may throw them
                 if survival_like(&self.mode) && !self.hp.dead {
                     let yaw = self.server.get(self.id).map_or(0.0, |me| me.rot.1);
                     let front = shield_faces(yaw, knock);

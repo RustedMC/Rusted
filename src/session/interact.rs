@@ -30,17 +30,12 @@ impl Session {
             && u.action_type == 2 // break block (survival)
         {
             let p = &u.block_position;
-            if spawn::can_build(&self.mode)
-                && self.server.get(self.id).is_some_and(|me| self.server.plugins.block_break(&self.server, &me, (p.x, p.y, p.z), self.server.world.get(p.x, p.y, p.z)))
-            {
-                let held = self.inv.held(self.selected_slot as usize).and_then(|s| items::name_of(s.item.id));
-                let tool = self.inv.held(self.selected_slot as usize).map(|s| s.item.user_data_buffer.clone()).unwrap_or_default();
-                break_block(&self.server, self.id, (p.x, p.y, p.z), survival_like(&self.mode).then_some(held), &tool);
-                let uses = mining_wear(held);
-                wear(&mut self.conn, &self.server, self.id, &mut self.inv, self.selected_slot as usize, uses, &self.mode).await;
-            } else {
-                let _ = self.conn.send(&[update_block(p.x, p.y, p.z, self.server.world.get(p.x, p.y, p.z))]).await;
-            }
+            self.finish_break((p.x, p.y, p.z)).await;
+            return;
+        }
+        // These throw whoever uses them: riptide, rockets, wind charges.
+        if self.inv.held(self.selected_slot as usize).and_then(|s| items::name_of(s.item.id)).is_some_and(|n| matches!(n, "minecraft:trident" | "minecraft:firework_rocket" | "minecraft:wind_charge" | "minecraft:mace")) {
+            self.movement.trust(4.0);
         }
         // Plugins see every use of a held item first, and can cancel it.
         if let InventoryTransactionData::ItemUse(u) = &t.data
@@ -199,6 +194,28 @@ impl Session {
     }
 
     async fn click_block(&mut self, u: &ItemUse) {
+        let p = &u.block_position;
+        if !self.can_reach((p.x, p.y, p.z)) {
+            let (dx, dy, dz) = placement::face_offset(u.block_face);
+            let _ = self.conn.send(&[
+                update_block(p.x, p.y, p.z, self.server.world.get(p.x, p.y, p.z)),
+                update_block(p.x + dx, p.y + dy, p.z + dz, self.server.world.get(p.x + dx, p.y + dy, p.z + dz)),
+                self.inv.content_packet(),
+            ]).await;
+            return;
+        }
+        // What they place is what they really hold, not what the client says they hold.
+        let mut u = u.clone();
+        let held = self.inv.held(self.selected_slot as usize);
+        if held.map_or(0, |s| s.item.id) != u.held_item.id {
+            let _ = self.conn.send(&[self.inv.content_packet()]).await;
+            u.held_item = held.map_or_else(spawn::air, inventory::Stack::to_network);
+        }
+        let own = held.map_or(0, |s| s.item.block_runtime_id);
+        if own != 0 || !placeable_as(u.held_item.id, u.held_item.block_runtime_id as i32) {
+            u.held_item.block_runtime_id = own;
+        }
+        let u = &u;
         let p = &u.block_position;
         // Right-click a chest/barrel/furnace/crafting table: open it (sneak to place against it).
         let clicked = self.server.world.get(p.x, p.y, p.z);
@@ -809,8 +826,36 @@ impl Session {
         // Creative breaks instantly; survival reports the finished break as a prediction.
         if let PlayerActionType::CreativeDestroyBlock | PlayerActionType::PredictDestroyBlock = a.action {
             let p = &a.block_position;
-            self.destroy_block((p.x, p.y, p.z)).await;
+            self.finish_break((p.x, p.y, p.z)).await;
         }
+    }
+
+    /// The client says it finished breaking the block at `p`. Out of reach: refused. Sooner than
+    /// it can be mined: it stays, and breaks when its time is up (see `mining_tick`).
+    async fn finish_break(&mut self, p: (i32, i32, i32)) {
+        if !self.can_reach(p) {
+            let _ = self.conn.send(&[update_block(p.0, p.1, p.2, self.server.world.get(p.0, p.1, p.2))]).await;
+            return;
+        }
+        let block = self.server.world.get(p.0, p.1, p.2);
+        if survival_like(&self.mode) && self.checked() && block != world::AIR && !crate::frames::is_frame(block) {
+            if self.mining != Some(p) {
+                self.mining = Some(p);
+                self.mining_since = (Instant::now(), false);
+            }
+            // Only blocks whose hardness we know, and with room for lag and our simpler tool rules.
+            let needed = if crate::drops::known_hardness(block) { self.break_ticks_at(p) as f32 * 50.0 * 0.6 - 200.0 } else { 0.0 };
+            let took = self.mining_since.0.elapsed().as_millis() as f32;
+            if took < needed && self.caught("break speed", &format!("a block at {p:?} in {took:.0} ms")) {
+                let _ = self.conn.send(&[update_block(p.0, p.1, p.2, block)]).await;
+                return;
+            }
+        }
+        self.mining = None;
+        let center = (p.0 as f32 + 0.5, p.1 as f32 + 0.5, p.2 as f32 + 0.5);
+        let stop = Protocol::LevelEventPacket(Box::new(LevelEventPacket { event_id: 3601, position: center, data: 0 }));
+        let _ = self.server.events.send(Event::Relay { from: 0, packet: Box::new(stop) });
+        self.destroy_block(p).await;
     }
 
     /// Takes the item out of the frame at `p`. False if there's no frame with an item there.
@@ -921,6 +966,9 @@ impl Session {
                 }
             }
             let is_start = matches!(a.action_type, PlayerActionType::StartDestroyBlock);
+            if !matches!(a.action_type, PlayerActionType::AbortDestroyBlock) && !self.can_reach(p) {
+                continue;
+            }
             // The first hit empties a frame (PNX onBlockBreakStart); creative gets there by breaking.
             if is_start && survival_like(&self.mode) && self.empty_frame(p).await {
                 continue;
@@ -953,15 +1001,17 @@ impl Session {
                     self.mining = None;
                     let _ = self.server.events.send(Event::Relay { from: 0, packet: event(3601, p, 0) });
                 }
-                PlayerActionType::PredictDestroyBlock | PlayerActionType::CreativeDestroyBlock => {
-                    self.mining = None;
-                    let _ = self.server.events.send(Event::Relay { from: 0, packet: event(3601, p, 0) });
-                    self.destroy_block(p).await;
-                }
+                PlayerActionType::PredictDestroyBlock | PlayerActionType::CreativeDestroyBlock => self.finish_break(p).await,
                 _ => {}
             }
         }
     }
+}
+
+/// Whether item `item` can place `block`: its own block, or one that drops or picks as it.
+fn placeable_as(item: i16, block: i32) -> bool {
+    let name = items::name_of(item).unwrap_or("");
+    blocks::entry(block).is_some_and(|e| e.name == name) || items::item_for_block(block).is_some_and(|i| i.id == item)
 }
 
 /// How far ahead of the server's timer a client may finish a break (network lag, tick rounding).

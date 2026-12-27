@@ -354,7 +354,7 @@ impl Kind {
     }
 
     /// (width, height) of the collision box.
-    fn size(self) -> (f32, f32) {
+    pub fn size(self) -> (f32, f32) {
         self.spec().size
     }
 
@@ -4153,7 +4153,7 @@ impl Mobs {
             }
         }
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, out)?;
+        crate::saves::write_synced(&tmp, out.as_bytes())?;
         std::fs::rename(&tmp, path)
     }
 

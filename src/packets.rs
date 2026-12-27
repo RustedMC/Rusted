@@ -253,6 +253,7 @@ const VANILLA_USAGE: &[(&str, &str, &[&str])] = &[
     ("plugins", "plugins", &["", "reload [name]"]),
     ("perf", "perf", &["", "parts"]),
     ("timings", "timings", &["", "reset"]),
+    ("backup", "backup", &["", "list", "restore <name>"]),
     ("seed", "seed", &[""]),
     ("status", "status", &[""]),
     ("stop", "stop", &[""]),
