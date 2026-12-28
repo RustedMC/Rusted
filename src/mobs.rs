@@ -4770,7 +4770,7 @@ mod tests {
         server.join(crate::players::PlayerInfo { pos: (1510.5, -60.0 + 1.62, 900.5), ..crate::players::tests::sample(77) });
         server.mobs.set_targetable(77, true);
         let wall = |b: i32| {
-            for (z, y) in (890..=911).flat_map(|z| (-60..-55).map(move |y| (z, y))) {
+            for (z, y) in (870..=931).flat_map(|z| (-60..-55).map(move |y| (z, y))) {
                 server.world.set(1506, y, z, b);
             }
         };
@@ -4780,9 +4780,13 @@ mod tests {
             server.mobs.tick(&server);
             mob(&server, z).is_some_and(|m| m.brain.memory.target.is_some())
         });
+        // It wanders while it sees nobody, so each part starts from the same spot.
+        let back = || server.mobs.mobs.lock().get_mut(&z).unwrap().pos = (1500.5, -60.0, 900.5);
         assert!(!run(10 * TPS), "not through a wall");
         wall(crate::world::AIR);
+        back();
         assert!(run(TPS), "in the open");
+        back();
         wall(state("stone", &[]));
         for _ in 0..4 * TPS {
             server.mobs.tick(&server);
@@ -4972,7 +4976,8 @@ mod tests {
         server.set_time(18_000);
         let zombie = server.mobs.spawn(&server, Kind::Zombie, (60.5, -60.0, 60.5));
         let _golem = server.mobs.spawn(&server, Kind::IronGolem, (62.5, -60.0, 60.5));
-        for _ in 0..60 {
+        // It looks around on 1 tick in 10.
+        for _ in 0..200 {
             server.mobs.tick(&server);
         }
         let zh = server.mobs.mobs.lock().get(&zombie).map(|m| m.health);
