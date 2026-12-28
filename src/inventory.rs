@@ -83,7 +83,7 @@ pub const SLOTS: usize = 41;
 
 pub struct Inventory {
     pub slots: Vec<Option<Stack>>,
-    cursor: Option<Stack>,
+    pub cursor: Option<Stack>,
     created: Option<Stack>,
     /// Open container, its slots live here until it's closed.
     pub open: Option<Vec<Option<Stack>>>,
@@ -97,6 +97,8 @@ pub struct Inventory {
     pub selected: usize,
     /// Sneaking, which raises a held shield.
     pub sneaking: bool,
+    /// An axe knocked the shield down until then.
+    pub shield_down: Option<std::time::Instant>,
     /// Set by the session before `handle` so table costs can be checked.
     pub levels: i32,
     pub creative: bool,
@@ -121,7 +123,7 @@ fn named(s: &Stack) -> Option<(&'static str, i16)> {
 impl Default for Inventory {
     fn default() -> Self {
         Self {
-            slots: vec![None; SLOTS], cursor: None, created: None, open: None, last_created: None, dropped: vec![], craft: vec![None; CRAFT_SLOTS], next_net_id: 1, selected: 0, sneaking: false,
+            slots: vec![None; SLOTS], cursor: None, created: None, open: None, last_created: None, dropped: vec![], craft: vec![None; CRAFT_SLOTS], next_net_id: 1, selected: 0, sneaking: false, shield_down: None,
             levels: 0, creative: false, spent_levels: 0, gained_xp: 0, beacon: None, offers: vec![], trading: None, traded: vec![],
         }
     }
@@ -455,7 +457,7 @@ impl Inventory {
     /// The slot of a raised shield (sneaking with one in the main hand or offhand).
     pub fn shield(&self) -> Option<usize> {
         let shield = |i: &usize| self.slots.get(*i).and_then(|s| s.as_ref()).and_then(|s| crate::items::name_of(s.item.id)) == Some("minecraft:shield");
-        if !self.sneaking {
+        if !self.sneaking || self.shield_down.is_some_and(|t| std::time::Instant::now() < t) {
             return None;
         }
         [self.selected, OFFHAND].into_iter().find(shield)

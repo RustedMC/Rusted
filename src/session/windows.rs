@@ -266,6 +266,7 @@ impl Session {
             return;
         }
         let mut thrown = Vec::new();
+        let mut mapped = false; // an explorer map was bought: the client needs its new data
         let responses = r
             .requests
             .iter()
@@ -328,6 +329,14 @@ impl Session {
                     self.xp.add_points(self.inv.gained_xp);
                     self.table_changed = true;
                 }
+                if !self.inv.traded.is_empty() && let Some(me) = self.server.get(self.id) {
+                    for s in self.inv.slots.iter_mut().chain([&mut self.inv.cursor]).flatten() {
+                        if let Some(map) = crate::maps::explorer(&self.server, &s.item, me.pos.0, me.pos.2) {
+                            s.item = map;
+                            mapped = true;
+                        }
+                    }
+                }
                 if !self.inv.traded.is_empty() && let Some((vid, _)) = self.inv.trading.clone() {
                     let mut job = None;
                     for (index, n, texp) in std::mem::take(&mut self.inv.traded) {
@@ -347,6 +356,9 @@ impl Session {
             })
             .collect();
         let _ = self.conn.send(&[Protocol::ItemStackResponsePacket(Box::new(ItemStackResponsePacket { responses }))]).await;
+        if mapped {
+            let _ = self.conn.send(&[self.inv.content_packet()]).await;
+        }
         // Shared storage: save the change now so every viewer (and hoppers) sees the same items.
         if let (Some(pos), Some(slots)) = (self.open_container, self.inv.open.clone())
             && self.open_kind.as_ref().is_some_and(|k| !containers::ui_only(k.0))

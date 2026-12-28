@@ -54,6 +54,21 @@ pub fn reaches_entity(eye: Pos, feet: Pos, size: (f32, f32), creative: bool) -> 
     far(eye, (feet.0, y, feet.2)) <= size.0 / 2.0 + if creative { 9.0 } else { 6.5 }
 }
 
+/// Whether `eye` has a clear line to any part of an entity standing at `feet` (its feet, middle
+/// or top). Only full blocks count as walls.
+pub fn sees(w: &World, eye: Pos, feet: Pos, height: f32) -> bool {
+    [0.1, 0.5, 0.95].iter().any(|k| {
+        let to = (feet.0, feet.1 + height * k, feet.2);
+        let n = (far(eye, to) * 4.0).ceil().max(1.0) as i32;
+        // Not the last bit: a mob may stand partly inside a block.
+        (1..n - 1).all(|i| {
+            let t = i as f32 / n as f32;
+            let at = |a: f32, b: f32| (a + (b - a) * t).floor() as i32;
+            !crate::overworld::feature::blocks::is_full(w.get(at(eye.0, to.0), at(eye.1, to.1), at(eye.2, to.2)))
+        })
+    })
+}
+
 /// Anything to stand on, hold or swim in around `feet`.
 pub fn supported(w: &World, feet: Pos) -> bool {
     [-1.1f32, -0.1, 0.9, 1.7].iter().any(|dy| {
@@ -219,6 +234,24 @@ mod tests {
         assert_eq!(walk(&mut ready(), 100, |_| (0.2, 0.0), none, false), Some("fly"));
         assert_eq!(walk(&mut ready(), 5, |t| (if t == 3 { 40.0 } else { 0.1 }, 0.0), none, true), Some("teleport"));
         assert_eq!(walk(&mut ready(), 5, |t| (0.0, if t == 3 { 50.0 } else { 0.0 }), none, true), Some("teleport"));
+    }
+
+    #[test]
+    fn walls_block_hits() {
+        crate::blocks::init();
+        let w = World::default();
+        let stone = crate::blocks::any_state("minecraft:stone").unwrap();
+        let (eye, pig) = ((5000.5, 101.62, 0.5), (5000.5, 100.0, 4.5));
+        assert!(sees(&w, eye, pig, 0.9));
+        for x in 4998..5004 {
+            for y in 99..103 {
+                w.set(x, y, 2, stone);
+            }
+        }
+        assert!(!sees(&w, eye, pig, 0.9), "a wall in between");
+        w.set(5000, 101, 2, crate::world::AIR);
+        w.set(5000, 100, 2, crate::world::AIR);
+        assert!(sees(&w, eye, pig, 0.9), "through a hole in it");
     }
 
     #[test]

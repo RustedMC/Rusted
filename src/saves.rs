@@ -145,6 +145,60 @@ pub(crate) fn owner_keys(server: &players::Server) -> HashMap<i64, i64> {
 mod tests {
     use super::*;
 
+    /// Damaged and random files: every loader says no (or loads what it can), none panics.
+    #[test]
+    fn loaders_survive_garbage() {
+        crate::blocks::init();
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let dir = std::env::temp_dir().join(format!("rusted_fuzz_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("f.dat");
+        // Real files to damage, so the garbage gets past the headers.
+        let mut inv = inventory::Inventory::default();
+        for (i, n) in ["minecraft:stone", "minecraft:diamond_sword", "minecraft:potion"].iter().enumerate() {
+            inv.set_slot(i, items::item_by_name(n).unwrap(), 5);
+        }
+        let w = world::World::default();
+        w.set(1, 2, 3, blocks::any_state("minecraft:stone").unwrap());
+        w.set_water(4, 5, 6, true);
+        w.save_if_dirty(&f).unwrap();
+        let world_file = std::fs::read(&f).unwrap();
+        let boxes = containers::Containers::default();
+        boxes.put((1, 2, 3), vec![inv.held(0).cloned(); 27]);
+        boxes.save_if_dirty(&f).unwrap();
+        let box_file = std::fs::read(&f).unwrap();
+        let good = [inv.to_bytes(), world_file, box_file, b"m minecraft:cow 1 2 3 4 5 0 0 0 0 0 - 0 0 kept\nc 1 2\n".to_vec(), vec![]];
+        for round in 0..1500 {
+            let mut b = good[round % good.len()].clone();
+            match next() % 3 {
+                0 => b.truncate(next() as usize % (b.len() + 1)),
+                1 => {
+                    for _ in 0..1 + next() % 8 {
+                        if !b.is_empty() {
+                            let i = next() as usize % b.len();
+                            b[i] = next() as u8;
+                        }
+                    }
+                }
+                _ => b.extend((0..next() % 40).map(|_| next() as u8)),
+            }
+            let _ = inventory::Inventory::from_bytes(&b);
+            let _ = crate::itemdata::ItemData::read(&b).enchants();
+            let _ = crate::overworld::Chunk::from_bytes(&b);
+            std::fs::write(&f, &b).unwrap();
+            let _ = world::World::load(&f, || Err(std::io::Error::other("new")));
+            let _ = containers::Containers::load(&f);
+            mobs::Mobs::default().load(&f, &HashMap::new());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn player_files_are_their_own() {
         assert_eq!(player_path("Steve 12"), std::path::Path::new("players/Steve_12.dat"), "old names keep their file");

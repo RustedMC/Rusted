@@ -273,7 +273,9 @@ Each event is JSON. `e.kind()` tells you which one; player events have `player` 
 | `packet_send` | `packet` | cancellable; not sent for chunks, movement and other busy packets |
 | `permission_check` | `player`, `node`, `allowed` | `reply("true")` or `reply("false")` decides |
 | `plugin_enable` | `name` |  |
-| `cheat` | `player`, `check` (reach, break speed, speed, fly, teleport), `detail` | yes (lets it pass) |
+| `menu_click` | `player`, `menu`, `slot`, `item` |  |
+| `plugin_message` | `from`, `text` |  |
+| `cheat` | `player`, `check` (reach, wall, break speed, eating, speed, fly, teleport), `detail` | yes (lets it pass) |
 | `book_edit` | `page`, `text` | cancellable |
 | `book_sign` | `title` | cancellable |
 | `frame_place` | `pos`, `item` | cancellable |
@@ -313,7 +315,10 @@ Events whose last field is a value to change (`damage_modify`, `block_drops`, `m
 | `kick(player_id, message)` | kicks a player |
 | `title(player_id, text)` / `actionbar(player_id, text)` | big screen text, or text over the hotbar |
 | `show_form(player_id, form_id, json)` | opens a Bedrock form; the answer arrives as a `form_response` event (use ids over 1000000) |
-| `query(request)` | asks the server: `"block x y z"`, `"player <name>"`, `"players"`, `"time"` |
+| `show_menu(player_id, menu_id, title, items)` | opens a chest menu (27 slots) players can click but not take from; clicks arrive as `menu_click` events. `items` is a JSON list like `[{"slot": 0, "item": "diamond", "count": 1, "name": "Buy", "lore": ["Costs 5"]}]` (a normal table or array in Lua and JS) |
+| `remove_mob(id)`, `teleport_mob(id, x, y, z)`, `damage_mob(id, amount)`, `heal_mob(id, amount)` | act on a mob; ids come from mob events or the `mobs` query |
+| `send_message(plugin, text)` | sends another plugin a `plugin_message` event (the name is its file's, so `"lua"` reaches all Lua scripts) |
+| `query(request)` | asks the server: `"block x y z"`, `"player <name>"`, `"players"`, `"mobs x y z radius"` (id, kind, pos, health, nearest first), `"time"` (of day), `"now"` (seconds since 1970) |
 | `get_data(key)` / `set_data(key, value)` | the plugin's own saved data, kept in `plugins/<name>.data.json` (up to 1 MB) |
 
 Actions happen right after your event handler returns, in order. Queries answer straight away.
@@ -370,8 +375,25 @@ on("chat", e => { if (e.message.includes("griefing")) return false; });
 - Both share the plugin's limits: a script stuck in a loop runs out of fuel and that loader is
   switched off, not the server.
 
-Which one? Lua (`lua.wasm`, 0.7 MB) is small and starts fast, but its standard library is thin:
-use `string.find(s, x)`, not `s:find(x)`, and `find` matches plain text, not Lua patterns.
+- `mobs_near(x, y, z, radius)` gives a list of mobs. In Lua, `string.split(s, ",")` splits text.
+- For completion and checks in your editor, use the type files in
+  [`docs/types`](https://github.com/RustedMC/Rusted/tree/main/docs/types): `rusted.d.ts` for
+  JavaScript, `rusted.lua` for Lua. Each says at the top how to set it up.
+
+A small shop:
+
+```lua
+local SHOP = 1
+command("shop", "Opens the shop", function(e)
+  show_menu(e.player.id, SHOP, "Shop", { { slot = 13, item = "diamond", name = "A free diamond" } })
+end)
+on("menu_click", function(e)
+  if e.menu == SHOP and e.item == "minecraft:diamond" then give(e.player.id, "diamond", 1) end
+end)
+```
+
+Which one? Lua (`lua.wasm`, 0.9 MB) is small and starts fast. It has `string.find`, `match`,
+`gmatch` and `gsub` with Lua patterns, but call them as `string.find(s, x)`, not `s:find(x)`.
 JavaScript (`js.wasm`, 6.5 MB, the [Boa](https://boajs.dev) engine) has the full modern
 language. For speed-critical plugins, write them in Rust.
 

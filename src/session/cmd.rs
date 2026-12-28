@@ -21,6 +21,13 @@ impl Session {
             return;
         }
         println!("{} issued server command: /{line}", self.name);
+        if matches!(line.split_whitespace().next(), Some("me" | "say" | "tell" | "msg" | "w"))
+            && let Some(me) = self.server.get(self.id)
+            && let Some(why) = crate::punish::active(crate::punish::Kind::Mute, &me.name, &me.xuid)
+        {
+            let _ = self.conn.send(&[chat_packet(String::new(), format!("§c{why}"))]).await;
+            return;
+        }
         let first = line.split_whitespace().next().unwrap_or("");
         if commands::OP_ONLY.contains(&first) && !commands::is_op(&self.name) {
             let _ = self.conn.send(&[chat_packet(String::new(), "§cYou do not have permission to use this command".to_string())]).await;
@@ -46,6 +53,12 @@ impl Session {
     pub(super) async fn on_chat(&mut self, text: Text) {
         let TextPacketType::Chat { message, .. } = text.message_type else { return };
         if !self.may_talk().await {
+            return;
+        }
+        if let Some(me) = self.server.get(self.id)
+            && let Some(why) = crate::punish::active(crate::punish::Kind::Mute, &me.name, &me.xuid)
+        {
+            let _ = self.conn.send(&[chat_packet(String::new(), format!("§c{why}"))]).await;
             return;
         }
         // No line breaks: they'd fake other lines in the chat and the console.
@@ -370,6 +383,16 @@ impl Session {
                 }
                 _ => "§cBad position".into(),
             },
+            ["structure", "save", name, x1, y1, z1, x2, y2, z2, ..] => match (coords(&[x1, y1, z1], here), coords(&[x2, y2, z2], here)) {
+                (Some(a), Some(b)) => crate::structure::save(&self.server.world, name, a, b),
+                _ => "§cBad position".into(),
+            },
+            ["structure", "load", name, x, y, z, ..] => match coords(&[x, y, z], here) {
+                Some(at) => crate::structure::load(&self.server, name, at),
+                None => "§cBad position".into(),
+            },
+            ["structure", "delete", name] => crate::structure::delete(name),
+            ["structure", ..] => "§cUse /structure save <name> <from> <to>, /structure load <name> <to> or /structure delete <name>".into(),
             ["testforblock", x, y, z, block, ..] => match (coords(&[x, y, z], here), block_by_name(block)) {
                 (Some(p), Some(b)) => {
                     let cur = self.server.world.get(p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32);

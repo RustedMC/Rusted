@@ -124,7 +124,12 @@ impl Session {
     }
 
     pub(super) async fn on_consume(&mut self) {
-        // Finished eating (release action 1 = consume).
+        // Finished eating (release action 1 = consume). The quickest food takes 16 ticks.
+        if self.checked() && self.ate.is_some_and(|t| t.elapsed().as_millis() < 650) && self.caught("eating", "two items in under a second") {
+            let _ = self.conn.send(&[self.inv.content_packet()]).await;
+            return;
+        }
+        self.ate = Some(Instant::now());
         let slot = self.selected_slot as usize;
         let held = self.inv.held(slot).and_then(|s| items::name_of(s.item.id)).unwrap_or("");
         if let Some(me) = self.server.get(self.id)

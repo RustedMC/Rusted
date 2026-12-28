@@ -9,7 +9,7 @@ where each part of the PowerNukkitX port stands.
 
 ✅ done · 🔨 in progress · ⏳ planned
 
-**Where we are:** 0.6.22. The world generator is seed-exact with PNX, survival mostly plays like
+**Where we are:** 0.8.3. The world generator is seed-exact with PNX, survival mostly plays like
 vanilla, and the plugin API is past PNX's (231 events, Rust, `.wasm`, Lua and JavaScript). What's
 left is mostly the last 10% of vanilla, hardening against bad clients, and proving it holds up
 under real load.
@@ -67,16 +67,19 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 ### Blocks and the world
 - ⏳ Block entities everywhere they're still missing: spawners placed by structures, banners, brewing stands in structures, loot containers in every structure
 - ✅ **0.7.0** Attached blocks pop off when their support goes: frames, lanterns, hanging plants, amethyst, bells, coral, candles and more
-- ⏳ Wall-mounted bells and hanging signs, coral wall fans, cocoa, vines, glow lichen and tripwire hooks popping off too
+- ✅ **0.8.3** Coral wall fans, cocoa, vines, glow lichen, sculk veins and tripwire hooks pop off too
+- ⏳ Bells on walls
 - ⏳ Per-face solidity (stairs, slabs and fences hold the right things on the right faces)
 - ⏳ Lava from structures spreads like PNX
 - ✅ **0.7.4** Springs in `/mv` worlds flow without being touched first
 - ⏳ Far-off springs (past 20,000 waiting) flow without being touched first
-- ⏳ Snow depth from biome snow noise, and snow and ice react to block light
+- ✅ Snow and ice melt near light
+- ⏳ Snow depth from biome snow noise
 - ⏳ Sky light updated live everywhere (not only "open sky = 15 by day"), so spawning and growth match vanilla
 - ✅ **0.7.2** Composters wait 20 ticks before turning ready; dispensers wear out flint and steel
-- ⏳ Redstone parts in unloaded chunks are found again on restart (scan on chunk load)
-- ⏳ Ticking areas (`/tickingarea`) that keep chunks running with no one near
+- ✅ **0.8.3** Daylight detectors, note block pitches and jukebox discs survive a restart
+- ⏳ Other redstone parts in unloaded chunks are found again on restart (scan on chunk load)
+- ✅ Ticking areas (`/tickingarea`) that keep chunks running with no one near
 - ✅ **0.7.3** Chunks remember which mobs they already spawned; shulkers are saved
 
 ### Items and combat
@@ -86,13 +89,13 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ✅ **0.7.8** Frames, hoppers, brewing stands, hanging signs, campfires and more drop in survival
 - ✅ **0.7.1** Fishing treasure comes enchanted: bows, rods and enchanted books
 - ✅ **0.7.6** Treasure enchantments (Mending, Frost Walker, curses) in fishing loot
-- ⏳ Tipped arrows and potions with effects in loot
-- ⏳ Explorer maps point at a real structure
+- ✅ **0.8.3** Tipped arrows and potions with effects in loot
+- ✅ **0.8.3** Explorer maps point at a real structure
 - ✅ **0.7.5** Armor stands give back the piece you click on
 - ⏳ Every Bedrock item tag (not matched by name), so every recipe that uses tags works
 - ⏳ All enchantments checked one by one against vanilla (Riptide, Impaling, Loyalty, Channeling, Soul Speed, Swift Sneak, Frost Walker, Wind Burst, Density, Breach)
 - ⏳ Mace, wind charges and breeze rods behaving like vanilla
-- ⏳ Attack cooldown, sweeping and shield disabling by axes
+- ✅ **0.8.3** Shields disabled by axes (Bedrock has no attack cooldown or sweeping)
 - ⏳ The end credits screen after the dragon (needs bedrock-rs to export it)
 
 ### Mobs
@@ -109,12 +112,13 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 ### Redstone
 - ⏳ Every common contraption tested against vanilla: clocks, flying machines, item sorters, piston doors, TNT cannons, farms
 - ⏳ Quasi-connectivity and update order matched to Bedrock
-- ⏳ Comparators reading every container and block (cake, end portal frames, composters, jukeboxes, chiseled bookshelves)
+- ✅ **0.8.3** Comparators read cakes, end portal frames, composters, cauldrons, beehives, respawn anchors and jukeboxes
+- ⏳ Chiseled bookshelves, and comparators reading them
 
 ### Commands
 - ⏳ Every vanilla command checked against Bedrock's syntax and output, one by one
-- ⏳ `/schedule` with real schedules
-- ⏳ `/structure` save and load
+- ✅ `/schedule` with real schedules
+- ✅ **0.8.3** `/structure` save, load and delete
 - ⏳ `/scoreboard` in full (every operation and display slot)
 
 ---
@@ -130,11 +134,13 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ✅ **0.8.2** Movement checked: speed, flying, teleporting
 - ⏳ No-clip, step height and phasing through blocks; tighter speed limits
 - ✅ **0.8.2** Reach for hits, clicks and block breaking
-- ⏳ Line of sight for hits and block breaking
+- ✅ **0.8.3** Line of sight for hits
+- ⏳ Line of sight for block breaking
 - ✅ **0.8.2** Block breaking speed checked against the tool and effects
 - ⏳ Real hardness for every block (unlisted ones are not checked)
 - ✅ **0.8.2** Hits limited to 20 a second
-- ⏳ Fast place, fast eating and kill-aura detection
+- ✅ **0.8.3** Fast eating
+- ⏳ Fast place and kill-aura detection
 - ✅ **0.8.2** `anti-cheat` setting, and a plugin event when a check fires
 - ⏳ Settings for each check
 
@@ -143,12 +149,14 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ✅ **0.8.2** Rate limits: packets, chat, commands, and logins per IP
 - ✅ **0.8.2** Login floods and stalled logins
 - ⏳ Oversized packets, and floods below the login (RakNet)
-- ⏳ Fuzz testing of the packet decoders and the world loader
+- ✅ **0.8.3** World, chest, mob, item and player loaders tested with damaged files
+- ⏳ Fuzz testing of the packet decoders
 - ✅ A cap on the render distance a client can ask for (`view-distance`)
 
 ### Accounts and moderation
 - ✅ **0.8.2** Xbox sign-in required by default, with offline mode clearly marked as unsafe
-- ⏳ Kick, ban and mute by name, XUID, IP and device, with reasons and durations
+- ✅ **0.8.3** Ban and mute by name and XUID, with reasons and durations
+- ⏳ Bans by device
 - ⏳ Chat filter and command spy hooks for moderators
 - ⏳ A security review of RCON, the plugin sandbox and file paths
 
@@ -168,9 +176,9 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 ### Long-running stability
 - ⏳ Run for 30 days with players and bots without a restart: no memory growth, no stalls
 - ⏳ Memory caps for every cache (chunks, structures, maps, lighting) with LRU instead of clearing
-- ⏳ Watchdog that dumps every thread's state when a tick hangs
-- ⏳ Crash reports with everything needed to fix the bug
-- ⏳ A graceful shutdown that always saves, even on Ctrl-C or a service stop
+- ✅ Watchdog that reports when a tick hangs
+- ✅ Crash reports
+- ✅ **0.8.3** A graceful shutdown that always saves, even on Ctrl-C or a service stop
 
 ---
 
@@ -183,15 +191,15 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Plugins on a compiling engine (wasmtime) if they show up as a bottleneck
 - ⏳ Tick time budgets: the server stays at 20 TPS and sheds work instead of lagging
 - ✅ **0.8.1** `/timings` shows CPU time per plugin
-- ⏳ `/timings` also breaks down the server's own tick (world, mobs, redstone)
+- ✅ `/perf parts` breaks down the server's own tick (world, mobs, redstone)
 
 ### Hosting
-- ⏳ Docker image and a docker-compose example
-- ⏳ Prometheus metrics (players, TPS, tick times, RAM, chunks)
-- ⏳ Hot reload of `server.properties` and permissions without a restart
+- ✅ **0.8.3** Docker image and a docker-compose example
+- ✅ **0.8.3** Prometheus metrics (players, TPS, tick times, RAM, chunks, plugins)
+- ✅ **0.8.3** Hot reload of `server.properties` and permissions without a restart
 - ⏳ Proxy support: WaterdogPE and other Bedrock proxies, with player IP forwarding
 - ⏳ Resource packs over a CDN URL instead of through the game connection
-- ⏳ ARM builds (Raspberry Pi, ARM VPS) and macOS builds
+- 🔨 ARM builds (Raspberry Pi, ARM VPS) and macOS builds: built since 0.8.3, not tested on real machines yet
 
 ---
 
@@ -208,16 +216,18 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 ## ⏳ 0.12: a stable plugin API
 
 - ⏳ Freeze the plugin API: names and arguments only change in a major version
-- ⏳ Version numbers for the API, and the server refuses plugins built for an incompatible one
-- ⏳ Plugins can talk to each other (shared services, events between plugins)
+- ✅ **0.8.3** A version number for the runtime plugin API, and the server refuses plugins built for a newer one
+- ✅ **0.8.3** Plugins can message each other
 - ✅ **0.7.7** Hot reload: `/plugins reload` picks up changed `.wasm`, Lua and JS plugins without a restart
 - ⏳ Hot reload also finds brand-new `.wasm` files
 - ⏳ An async task API: plugins run slow work (files, web requests, big calculations) off the tick and get the result back
-- ⏳ Type definitions for Lua and TypeScript, so editors autocomplete the plugin API
+- ✅ **0.8.3** Type definitions for Lua and TypeScript, so editors autocomplete the plugin API
 - ✅ **0.8.2** A clear trust model in the docs: compiled-in Rust plugins can do anything, `.wasm`, Lua and JS plugins are sandboxed
-- ⏳ Inventories and chest menus from runtime, Lua and JavaScript plugins
-- ⏳ Mob queries and control from runtime plugins
-- ⏳ Lua with full string methods and patterns
+- ✅ **0.8.3** Chest menus from runtime, Lua and JavaScript plugins
+- ⏳ Player inventories from runtime plugins
+- ✅ **0.8.3** Mob queries and control from runtime plugins
+- ✅ **0.8.3** Lua patterns
+- ⏳ Lua string methods (`s:find(x)`)
 - ⏳ A plugin listing on the docs site, and a template repository for new plugins
 - ⏳ Every event and function documented with an example
 
@@ -231,7 +241,8 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Recorded vanilla data replaced by sources that are clear to share
 
 ### Quality
-- ⏳ Tests for every ported behaviour, and CI that runs them on Windows and Linux
+- ✅ **0.8.3** CI runs the tests on Windows and Linux
+- ⏳ Tests for every ported behaviour
 - ⏳ Long-running tests with real players on a public test server
 - ⏳ A public bug tracker cleared of every known crash and data-loss bug
 - ⏳ Benchmarks against PNX and BDS refreshed for the release

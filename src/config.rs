@@ -2,7 +2,6 @@
 //! first run, unknown keys are left alone.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 pub struct Config {
     pub port: u16,
@@ -37,6 +36,8 @@ pub struct Config {
     pub rcon_password: String,
     /// Only players signed in to Xbox can join.
     pub online_mode: bool,
+    /// Where to serve numbers for Prometheus, like 127.0.0.1:9100. Empty = off.
+    pub metrics_address: String,
     /// Reach, movement and break-time checks.
     pub anti_cheat: bool,
     /// Players must accept the packs in resource_packs/ to join.
@@ -84,15 +85,41 @@ rcon.password=
 online-mode=true
 # Stops impossible movement, reach and block breaking.
 anti-cheat=true
+# Numbers for Prometheus and Grafana (players, tick times, memory), for example 127.0.0.1:9100.
+# Empty = off. Anyone who can reach the address can read them.
+metrics-address=
 # Resource packs in the resource_packs/ folder are sent to players. true = they must accept
 # them to join.
 force-resource-packs=false
 ";
 
-static CONFIG: OnceLock<Config> = OnceLock::new();
+static CONFIG: parking_lot::RwLock<Option<&'static Config>> = parking_lot::RwLock::new(None);
 
 pub fn get() -> &'static Config {
-    CONFIG.get_or_init(|| load(std::path::Path::new("server.properties")))
+    if let Some(c) = *CONFIG.read() {
+        return c;
+    }
+    let mut w = CONFIG.write();
+    w.get_or_insert_with(|| Box::leak(Box::new(load(std::path::Path::new("server.properties")))))
+}
+
+/// Reads server.properties again. Settings that shape the server at startup (port, level, RCON,
+/// metrics) keep their old values until a restart.
+/// shortcut: the old settings stay in memory, a few hundred bytes a reload, since callers hold on to them.
+pub fn reload() {
+    let old = get();
+    let mut new = load(std::path::Path::new("server.properties"));
+    new.port = old.port;
+    new.level_name = old.level_name.clone();
+    new.level_type = old.level_type.clone();
+    new.level_seed = old.level_seed.clone();
+    new.flat_layers = old.flat_layers.clone();
+    new.enable_rcon = old.enable_rcon;
+    new.rcon_port = old.rcon_port;
+    new.rcon_password = old.rcon_password.clone();
+    new.metrics_address = old.metrics_address.clone();
+    new.backup_interval = old.backup_interval;
+    *CONFIG.write() = Some(Box::leak(Box::new(new)));
 }
 
 fn parse(text: &str) -> HashMap<String, String> {
@@ -167,6 +194,7 @@ fn from_map(defaults: HashMap<String, String>, mut m: HashMap<String, String>) -
         rcon_port: s("rcon.port").parse().unwrap_or(25575),
         rcon_password: s("rcon.password"),
         online_mode: s("online-mode") != "false",
+        metrics_address: s("metrics-address"),
         anti_cheat: s("anti-cheat") != "false",
         force_resource_packs: s("force-resource-packs") == "true",
     }

@@ -25,6 +25,11 @@ These are Rusted's own:
 - `/pl` lists loaded plugins
 - `/ver` shows the Rusted version
 - `/perf` shows TPS, memory and what's taking time (`/perf parts` for more)
+- `/ban <player> [time] [reason]` and `/mute <player> [time] [reason]`: the time is like `30m`, `12h` or `7d`,
+  and without one it's for good. They follow the player's Xbox account, so a new name doesn't help. `/unban`,
+  `/unmute`, `/banlist` and `/mutelist` do what they say
+- `/reload` reads `server.properties` and the ops, allowlist, ban and mute lists again
+- `/structure save <name> <from> <to>` saves an area of blocks, `/structure load <name> <to>` puts a copy down
 - `/backup` backs up the world and players now, `/backup list` shows the backups, and `/backup restore <name>`
   puts one back at the next start (what it replaces is kept in `backups/`)
 - `/timings` shows how much time each plugin takes (`/timings reset` starts over)

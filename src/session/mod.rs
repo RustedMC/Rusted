@@ -194,6 +194,7 @@ pub(crate) async fn hurt(conn: &mut dims::DimConn, server: &players::Server, id:
         }
         None => damage,
     };
+    let axe = matches!(damage, D::Mob(..)) && combat::AXE_HITS.lock().remove(&id) || matches!(damage, D::Mob(_, "Vindicator"));
     // A raised shield stops mob hits and projectiles, and wears instead (1 + damage).
     // Only hits from the front (`front`, see shield_faces), like vanilla.
     if let D::Mob(d, _) | D::Shot(d, _) = damage
@@ -201,6 +202,11 @@ pub(crate) async fn hurt(conn: &mut dims::DimConn, server: &players::Server, id:
         && let Some(slot) = inv.shield()
         && server.get(id).is_none_or(|me| server.plugins.shield_block(server, &me, d))
     {
+        if axe {
+            // Vanilla: an axe disables the shield for 100 ticks.
+            inv.shield_down = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+            let _ = conn.send(&[Protocol::PlayerStartItemCooldownPacket(Box::new(bedrock::protocol::v662::packets::PlayerStartItemCooldownPacket { item_category: "shield".into(), duration_ticks: 100 }))]).await;
+        }
         let broke = inv.wear(slot, 1 + d as i32) == Some(true);
         if let Some(me) = server.get(id) {
             let sound = if broke { "random.break" } else { "item.shield.block" };

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Players an axe is hitting right now: if their shield takes it, it goes down for 5 seconds.
+pub(super) static AXE_HITS: parking_lot::Mutex<std::collections::BTreeSet<i64>> = parking_lot::Mutex::new(std::collections::BTreeSet::new());
+
 impl Session {
     /// Off the mount, if riding one.
     pub(super) fn get_off(&mut self) {
@@ -117,7 +120,7 @@ impl Session {
         let InventoryTransactionData::ItemUseOnEntity(e) = &t.data else { return };
         let target = e.actor_runtime_id as i64;
         // Nobody clicks more than 20 times a second for long.
-        if !self.hits.take(20.0, 20.0) || !self.can_reach_entity(target) {
+        if !self.hits.take(20.0, 20.0) || !self.can_reach_entity(target) || !self.can_see(target) {
             return;
         }
         if target != self.id && self.server.get(target).is_some() {
@@ -226,6 +229,9 @@ impl Session {
         let knock = (dx / len * push, push.min(0.4), dz / len * push);
         if !self.server.plugins.pvp_attack(&self.server, &me, &them, dmg) {
             return;
+        }
+        if held.is_some_and(|h| h.ends_with("_axe")) {
+            AXE_HITS.lock().insert(target);
         }
         let _ = self.server.events.send(crate::players::Event::Damage { to: target, damage: crate::health::Damage::Mob(dmg, intern(&me.name)), knock });
         // Thorns on their armor hurt us back.

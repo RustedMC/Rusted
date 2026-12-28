@@ -64,10 +64,76 @@ impl Outcome {
     }
 }
 
-/// Note block pitches (0-24) and jukebox discs by position.
-/// TODO: save these once block entities are in.
+/// Note block pitches (0-24) and jukebox discs by position, saved in worlds/<level>/notes.txt.
 static NOTES: Mutex<Option<HashMap<(i32, i32, i32), i32>>> = Mutex::new(None);
 static DISCS: Mutex<Option<HashMap<(i32, i32, i32), &'static str>>> = Mutex::new(None);
+
+static DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn changed(p: (i32, i32, i32)) {
+    DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::redstone::mark(p); // a comparator may be reading it
+}
+
+/// One line each: `n x y z pitch` and `d x y z disc`.
+pub fn save_if_dirty(path: &std::path::Path) -> std::io::Result<()> {
+    if !DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    let mut out: String = NOTES.lock().iter().flatten().map(|(p, n)| format!("n {} {} {} {n}\n", p.0, p.1, p.2)).collect();
+    out.extend(DISCS.lock().iter().flatten().map(|(p, d)| format!("d {} {} {} {d}\n", p.0, p.1, p.2)));
+    let r = crate::saves::write_atomic(path, out);
+    if r.is_err() {
+        DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    r
+}
+
+pub fn load(path: &std::path::Path) {
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    for l in text.lines() {
+        let f: Vec<&str> = l.split(' ').collect();
+        let [kind, x, y, z, v] = f[..] else { continue };
+        let (Ok(x), Ok(y), Ok(z)) = (x.parse(), y.parse(), z.parse()) else { continue };
+        if kind == "n" && let Ok(n) = v.parse::<i32>() {
+            NOTES.lock().get_or_insert_with(HashMap::new).insert((x, y, z), n.clamp(0, 24));
+        } else if kind == "d" && let Some(d) = static_name(v) {
+            DISCS.lock().get_or_insert_with(HashMap::new).insert((x, y, z), d);
+        }
+    }
+}
+
+/// What a comparator reads from a block that isn't a container (vanilla). None: nothing to read.
+pub fn comparator(b: i32, p: (i32, i32, i32)) -> Option<u8> {
+    let v = match name(b).trim_start_matches("minecraft:") {
+        "cake" => 14 - 2 * int(b, "bite_counter"),
+        "composter" => int(b, "composter_fill_level"),
+        "cauldron" => (int(b, "fill_level") + 1) / 2,
+        "end_portal_frame" => 15 * int(b, "end_portal_eye_bit"),
+        "beehive" | "bee_nest" => int(b, "honey_level"),
+        "respawn_anchor" => [0, 3, 7, 11, 15][int(b, "respawn_anchor_charge").clamp(0, 4) as usize],
+        "jukebox" => match DISCS.lock().as_ref().and_then(|d| d.get(&p)).map(|d| d.trim_start_matches("minecraft:music_disc_")) {
+            None => 0,
+            Some("13") => 1,
+            Some("cat") => 2,
+            Some("blocks") => 3,
+            Some("chirp") => 4,
+            Some("far") => 5,
+            Some("mall") => 6,
+            Some("mellohi") => 7,
+            Some("stal") => 8,
+            Some("strad" | "lava_chicken") => 9,
+            Some("ward" | "tears") => 10,
+            Some("11" | "creator_music_box") => 11,
+            Some("wait" | "creator") => 12,
+            Some("pigstep" | "precipice") => 13,
+            Some("otherside" | "relic") => 14,
+            Some(_) => 15,
+        },
+        _ => return None,
+    };
+    Some(v.clamp(0, 15) as u8)
+}
 
 /// Registry's own copy of the name so we can hold onto it.
 fn static_name(item: &str) -> Option<&'static str> {
@@ -293,6 +359,7 @@ pub fn use_block(world: &World, p: (i32, i32, i32), c: &Ctx) -> Option<Outcome> 
         let mut discs = DISCS.lock();
         let discs = discs.get_or_insert_with(HashMap::new);
         if let Some(disc) = discs.remove(&p) {
+            changed(p);
             let mut o = Outcome::new(vec![]).drop(disc, 1);
             o.stop_sound = record(disc);
             return Some(o);
@@ -300,6 +367,7 @@ pub fn use_block(world: &World, p: (i32, i32, i32), c: &Ctx) -> Option<Outcome> 
         if let Some(rec) = record(held) {
             let item = static_name(held)?;
             discs.insert(p, item);
+            changed(p);
             return Some(Outcome { sound: Some((rec, 1.0)), ..Outcome::new(vec![]) }.held(Held::UseOne));
         }
         return None;
@@ -314,6 +382,7 @@ pub fn use_block(world: &World, p: (i32, i32, i32), c: &Ctx) -> Option<Outcome> 
             let mut notes = NOTES.lock();
             let pitch = notes.get_or_insert_with(HashMap::new).entry(p).or_insert(-1);
             *pitch = (*pitch + 1) % 25;
+            changed(p);
             let (sound, inst) = instrument(name(world.get(p.0, p.1 - 1, p.2)));
             let mut o = Outcome::new(vec![]);
             // PNX pitch = 2^((note - 12) / 12)
@@ -401,10 +470,11 @@ pub fn unlit_ore(b: i32) -> Option<i32> {
 
 /// Clears per-block data on break. Returns a disc to drop and its sound.
 pub fn removed(p: (i32, i32, i32)) -> Option<(&'static str, String)> {
-    if let Some(n) = NOTES.lock().as_mut() {
-        n.remove(&p);
+    if NOTES.lock().as_mut().is_some_and(|n| n.remove(&p).is_some()) {
+        changed(p);
     }
     let disc = DISCS.lock().as_mut()?.remove(&p)?;
+    changed(p);
     Some((disc, record(disc)?))
 }
 
@@ -463,6 +533,33 @@ mod tests {
         let o = use_block(&w, (6, -60, 6), &ctx("minecraft:glowstone")).unwrap();
         w.set(6, -60, 6, o.changes[0].1);
         assert_eq!(use_block(&w, (6, -60, 6), &ctx("")).unwrap().explode, Some(5.0), "charged anchor in overworld blows up");
+    }
+
+    #[test]
+    fn discs_and_notes_save_and_comparators_read() {
+        crate::blocks::init();
+        let (juke, note) = ((9000, 60, 1), (9000, 60, 2));
+        let cat = static_name("minecraft:music_disc_cat").unwrap();
+        DISCS.lock().get_or_insert_with(HashMap::new).insert(juke, cat);
+        NOTES.lock().get_or_insert_with(HashMap::new).insert(note, 7);
+        changed(juke);
+        assert_eq!(comparator(block("jukebox"), juke), Some(2));
+        let f = std::env::temp_dir().join(format!("rusted_notes_{}.txt", std::process::id()));
+        save_if_dirty(&f).unwrap();
+        assert_eq!(removed(juke).map(|d| d.0), Some(cat));
+        removed(note);
+        assert_eq!(comparator(block("jukebox"), juke), Some(0));
+        load(&f);
+        let _ = std::fs::remove_file(f);
+        assert_eq!(removed(juke).map(|d| d.0), Some(cat), "the disc came back");
+        assert_eq!(NOTES.lock().as_ref().unwrap().get(&note), Some(&7));
+        removed(note);
+        let read = |n: &str, k: &str, v: State| comparator(set(block(n), k, v), (0, 0, 0));
+        assert_eq!(read("cake", "bite_counter", State::Int(0)), Some(14));
+        assert_eq!(read("cake", "bite_counter", State::Int(6)), Some(2));
+        assert_eq!(read("composter", "composter_fill_level", State::Int(8)), Some(8));
+        assert_eq!(read("end_portal_frame", "end_portal_eye_bit", State::Bool(true)), Some(15));
+        assert_eq!(comparator(block("stone"), (0, 0, 0)), None);
     }
 
     #[test]

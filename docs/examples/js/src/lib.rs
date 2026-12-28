@@ -27,6 +27,8 @@ function on(kind, f) { if (!__h[kind]) { __h[kind] = []; __want(kind); } __h[kin
 const __c = {};
 function off(kind) { delete __h[kind]; __unwant(kind); }
 function command(name, desc, f) { __register(name, desc || ""); __c[name] = f; }
+function show_menu(player, menu, title, items) { __menu(player, menu, title, typeof items === "string" ? items : JSON.stringify(items)); }
+function mobs_near(x, y, z, radius) { return JSON.parse(query(`mobs ${x} ${y} ${z} ${radius}`) || "[]"); }
 on("command", e => { const f = __c[e.command]; if (f) return f(e); });
 function __dispatch(kind, e) {
   for (const f of (__h[kind] || [])) if (f(e) === false) return false;
@@ -72,6 +74,12 @@ fn install(c: &mut Context) {
         let arg = if a.len() > 2 { s(a, 2, c)? } else { String::new() };
         Ok(r::open_ui(n(a, 0, c)? as i64, &s(a, 1, c)?, &arg))
     });
+    def(c, "__menu", |a, c| Ok(r::show_menu(n(a, 0, c)? as i64, n(a, 1, c)? as i32, &s(a, 2, c)?, &s(a, 3, c)?)));
+    def(c, "remove_mob", |a, c| Ok(r::remove_mob(n(a, 0, c)? as i64)));
+    def(c, "teleport_mob", |a, c| Ok(r::teleport_mob(n(a, 0, c)? as i64, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
+    def(c, "damage_mob", |a, c| Ok(r::damage_mob(n(a, 0, c)? as i64, n(a, 1, c)? as f32)));
+    def(c, "heal_mob", |a, c| Ok(r::heal_mob(n(a, 0, c)? as i64, n(a, 1, c)? as f32)));
+    def(c, "send_message", |a, c| Ok(r::send_message(&s(a, 0, c)?, &s(a, 1, c)?)));
     def(c, "spawn_mob", |a, c| Ok(r::spawn_mob(&s(a, 0, c)?, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "play_sound", |a, c| Ok(r::play_sound(&s(a, 0, c)?, n(a, 1, c)? as f32, n(a, 2, c)? as f32, n(a, 3, c)? as f32)));
     def(c, "effect", |a, c| Ok(r::effect(n(a, 0, c)? as i64, n(a, 1, c)? as i32, n(a, 2, c)? as i32, n(a, 3, c)? as i32)));

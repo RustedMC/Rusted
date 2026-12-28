@@ -97,6 +97,8 @@ pub(crate) struct Session {
     pub inputs: crate::guard::Bucket,
     pub talk: crate::guard::Bucket,
     pub hits: crate::guard::Bucket,
+    /// When they last finished eating or drinking: nothing takes less than 0.8 s.
+    pub ate: Option<Instant>,
     /// Last console line about this player's cheating, so it isn't spammed.
     pub warned: Option<Instant>,
 }
@@ -161,6 +163,17 @@ impl Session {
         !self.checked()
             || crate::guard::reaches_entity(me.pos, at, size, matches!(self.mode, GameType::Creative))
             || !self.caught("reach", &format!("an entity at {:.0} {:.0} {:.0}", at.0, at.1, at.2))
+    }
+
+    /// Whether nothing solid is between this player and entity `id`.
+    pub(super) fn can_see(&mut self, id: i64) -> bool {
+        let Some(me) = self.server.get(self.id) else { return false };
+        let target = match (self.server.mobs.pos_of(id), self.server.get(id)) {
+            (Some(at), _) => (at, self.server.mobs.kind_of(id).map_or(2.0, |k| k.size().1)),
+            (_, Some(p)) => ((p.pos.0, p.pos.1 - 1.62, p.pos.2), 1.8),
+            _ => return true,
+        };
+        !self.checked() || crate::guard::sees(&self.server.world, me.pos, target.0, target.1) || !self.caught("wall", &format!("hit an entity at {:.0} {:.0} {:.0} through a wall", target.0.0, target.0.1, target.0.2))
     }
 
     /// Sends the intro, joins the server and loads saved state. None if the client went away.
@@ -276,6 +289,7 @@ impl Session {
             inputs: crate::guard::Bucket::full(INPUT_BURST),
             talk: crate::guard::Bucket::full(TALK_BURST),
             hits: crate::guard::Bucket::full(20.0),
+            ate: None,
             warned: None,
         })
     }

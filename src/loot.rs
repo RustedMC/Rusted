@@ -126,9 +126,9 @@ const TRIAL_CHAMBERS: &[Pool] = &[Pool { rolls: (3, 5), entries: &[
 
 const RUINED_PORTAL: &[Pool] = &[Pool { rolls: (4, 8), entries: &[
     ("obsidian", 40, 1, 2), ("flint", 40, 1, 4), ("iron_nugget", 40, 9, 18), ("flint_and_steel", 40, 1, 1),
-    ("fire_charge", 40, 1, 1), ("golden_apple", 15, 1, 1), ("gold_nugget", 15, 4, 24), ("golden_sword", 15, 1, 1),
-    ("golden_axe", 15, 1, 1), ("golden_hoe", 15, 1, 1), ("golden_shovel", 15, 1, 1), ("golden_pickaxe", 15, 1, 1),
-    ("golden_boots", 15, 1, 1), ("golden_chestplate", 15, 1, 1), ("golden_helmet", 15, 1, 1), ("golden_leggings", 15, 1, 1),
+    ("fire_charge", 40, 1, 1), ("golden_apple", 15, 1, 1), ("gold_nugget", 15, 4, 24), ("+golden_sword", 15, 1, 1),
+    ("+golden_axe", 15, 1, 1), ("+golden_hoe", 15, 1, 1), ("+golden_shovel", 15, 1, 1), ("+golden_pickaxe", 15, 1, 1),
+    ("+golden_boots", 15, 1, 1), ("+golden_chestplate", 15, 1, 1), ("+golden_helmet", 15, 1, 1), ("+golden_leggings", 15, 1, 1),
     ("glistering_melon_slice", 5, 4, 12), ("golden_horse_armor", 5, 1, 1), ("light_weighted_pressure_plate", 5, 1, 1),
     ("golden_carrot", 5, 4, 12), ("clock", 5, 1, 1), ("gold_ingot", 5, 2, 8), ("bell", 1, 1, 1),
     ("enchanted_golden_apple", 1, 1, 1), ("gold_block", 1, 1, 2),
@@ -144,15 +144,15 @@ const NETHER_FORTRESS: &[Pool] = &[Pool { rolls: (2, 4), entries: &[
 const END_CITY: &[Pool] = &[Pool { rolls: (2, 6), entries: &[
     ("diamond", 5, 2, 7), ("iron_ingot", 10, 4, 8), ("gold_ingot", 15, 2, 7), ("emerald", 2, 2, 6),
     ("beetroot_seeds", 5, 1, 10), ("saddle", 3, 1, 1), ("iron_horse_armor", 1, 1, 1), ("golden_horse_armor", 1, 1, 1),
-    ("diamond_horse_armor", 1, 1, 1), ("diamond_sword", 3, 1, 1), ("diamond_boots", 3, 1, 1), ("diamond_chestplate", 3, 1, 1),
-    ("diamond_leggings", 3, 1, 1), ("diamond_helmet", 3, 1, 1), ("diamond_pickaxe", 3, 1, 1), ("diamond_shovel", 3, 1, 1),
-    ("iron_sword", 3, 1, 1), ("iron_boots", 3, 1, 1), ("iron_chestplate", 3, 1, 1), ("iron_leggings", 3, 1, 1),
-    ("iron_helmet", 3, 1, 1), ("iron_pickaxe", 3, 1, 1), ("iron_shovel", 3, 1, 1),
+    ("diamond_horse_armor", 1, 1, 1), ("+diamond_sword", 3, 1, 1), ("+diamond_boots", 3, 1, 1), ("+diamond_chestplate", 3, 1, 1),
+    ("+diamond_leggings", 3, 1, 1), ("+diamond_helmet", 3, 1, 1), ("+diamond_pickaxe", 3, 1, 1), ("+diamond_shovel", 3, 1, 1),
+    ("+iron_sword", 3, 1, 1), ("+iron_boots", 3, 1, 1), ("+iron_chestplate", 3, 1, 1), ("+iron_leggings", 3, 1, 1),
+    ("+iron_helmet", 3, 1, 1), ("+iron_pickaxe", 3, 1, 1), ("+iron_shovel", 3, 1, 1),
 ] }];
 
 const BASTION: &[Pool] = &[
     Pool { rolls: (1, 2), entries: &[
-        ("diamond_pickaxe", 6, 1, 1), ("diamond_shovel", 6, 1, 1), ("crossbow", 6, 1, 1), ("ancient_debris", 12, 1, 1),
+        ("+diamond_pickaxe", 6, 1, 1), ("+diamond_shovel", 6, 1, 1), ("crossbow", 6, 1, 1), ("ancient_debris", 12, 1, 1),
         ("netherite_scrap", 4, 1, 1), ("arrow", 10, 10, 22), ("piglin_banner_pattern", 9, 1, 1),
         ("music_disc_pigstep", 5, 1, 1), ("golden_carrot", 12, 6, 17), ("golden_apple", 9, 1, 1), ("enchanted_book", 10, 1, 1),
     ] },
@@ -184,27 +184,28 @@ const MONSTER_ROOM: &[Pool] = &[
     ] },
 ];
 
-// Trial chamber rewards. Close to the vanilla spawners/trial_chamber and vault tables, but
-// shortcut: tipped arrows and potions with effects come out plain; refine against vanilla data.
+// Trial chamber rewards, close to the vanilla spawners/trial_chamber and vault tables.
+// `name:N` is an item with data value N (which potion; tipped arrows are one higher), `+name` one
+// enchanted as if on a table with 15 bookshelves.
 const TRIAL_SPAWNER_REWARD: &[Pool] = &[Pool { rolls: (1, 1), entries: &[
-    ("arrow", 4, 2, 8), ("bread", 3, 1, 3), ("cooked_chicken", 3, 1, 1), ("baked_potato", 2, 2, 4), ("honey_bottle", 1, 1, 1),
+    ("arrow", 4, 2, 8), ("potion:28", 1, 1, 1), ("potion:14", 1, 1, 1), ("bread", 3, 1, 3), ("cooked_chicken", 3, 1, 1), ("baked_potato", 2, 2, 4), ("honey_bottle", 1, 1, 1),
     ("golden_carrot", 1, 1, 2), ("wind_charge", 2, 2, 5),
 ] }];
 const VAULT: &[Pool] = &[
     Pool { rolls: (1, 3), entries: &[
-        ("emerald", 5, 2, 4), ("arrow", 4, 2, 8), ("wind_charge", 4, 4, 12), ("honey_bottle", 3, 1, 2), ("ominous_bottle", 2, 1, 1),
-        ("shield", 3, 1, 1), ("bow", 2, 1, 1), ("iron_axe", 2, 1, 1), ("iron_chestplate", 2, 1, 1), ("golden_carrot", 2, 1, 2),
-        ("crossbow", 2, 1, 1), ("enchanted_book", 2, 1, 1),
+        ("emerald", 5, 2, 4), ("arrow", 4, 2, 8), ("arrow:26", 4, 2, 8), ("potion:31", 2, 1, 1), ("wind_charge", 4, 4, 12), ("honey_bottle", 3, 1, 2), ("ominous_bottle", 2, 1, 1),
+        ("shield", 3, 1, 1), ("+bow", 2, 1, 1), ("+iron_axe", 2, 1, 1), ("+iron_chestplate", 2, 1, 1), ("golden_carrot", 2, 1, 2),
+        ("+crossbow", 2, 1, 1), ("enchanted_book", 2, 1, 1),
     ] },
     Pool { rolls: (0, 1), entries: &[
-        ("diamond", 4, 1, 2), ("golden_apple", 3, 1, 1), ("diamond_axe", 2, 1, 1), ("diamond_chestplate", 2, 1, 1), ("trident", 1, 1, 1),
+        ("diamond", 4, 1, 2), ("golden_apple", 3, 1, 1), ("+diamond_axe", 2, 1, 1), ("+diamond_chestplate", 2, 1, 1), ("trident", 1, 1, 1),
         ("music_disc_creator", 1, 1, 1), ("guster_banner_pattern", 1, 1, 1),
     ] },
 ];
 const OMINOUS_VAULT: &[Pool] = &[
     Pool { rolls: (1, 3), entries: &[
         ("emerald", 5, 4, 10), ("wind_charge", 4, 8, 12), ("diamond", 3, 2, 3), ("ominous_bottle", 3, 1, 1), ("golden_carrot", 2, 3, 6),
-        ("enchanted_book", 3, 1, 1), ("diamond_axe", 2, 1, 1), ("diamond_chestplate", 2, 1, 1), ("crossbow", 2, 1, 1),
+        ("enchanted_book", 3, 1, 1), ("+diamond_axe", 2, 1, 1), ("+diamond_chestplate", 2, 1, 1), ("+crossbow", 2, 1, 1),
     ] },
     Pool { rolls: (1, 1), entries: &[
         ("heavy_core", 1, 1, 1), ("enchanted_golden_apple", 2, 1, 1), ("flow_armor_trim_smithing_template", 3, 1, 1),
@@ -356,6 +357,12 @@ fn now_nanos() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
 }
 
+/// A table entry's item name and data value (see the notes at the trial tables).
+fn split(entry: &str) -> (&str, Option<u32>) {
+    let e = entry.trim_start_matches('+');
+    e.split_once(':').map_or((e, None), |(n, d)| (n, d.parse().ok()))
+}
+
 /// Rolls every pool and scatters the items over random free slots, like vanilla.
 fn roll(pools: &[Pool], slots: usize, seed: u64) -> Vec<Option<Stack>> {
     let mut state = seed | 1;
@@ -378,7 +385,14 @@ fn roll(pools: &[Pool], slots: usize, seed: u64) -> Vec<Option<Stack>> {
                 hit
             }) else { continue };
             let count = lo + next((hi - lo + 1) as u32) as i8;
-            let Some(mut item) = crate::items::item_by_name(name) else { continue };
+            let (plain, data) = split(name);
+            let Some(mut item) = crate::items::item_by_name(plain) else { continue };
+            if let Some(d) = data {
+                item.aux_value = d;
+            }
+            if name.starts_with('+') && let Some(offer) = crate::tables::offers(&item, 15, next(u32::MAX) as u64 | 1, false).pop() {
+                item = crate::tables::enchanted(&item, &offer);
+            }
             if name == "enchanted_book" {
                 let mut d = crate::itemdata::ItemData::read(&item.user_data_buffer);
                 d.set_enchants(&[crate::enchant::random_for_book(&mut next)]);
@@ -413,8 +427,8 @@ mod tests {
             assert!(take(pos, 27).is_none(), "{name} stays looted");
         }
         // Every item named in every table exists in Bedrock's item list.
-        let all = [DESERT_PYRAMID, JUNGLE_TEMPLE, MINESHAFT, STRONGHOLD, VILLAGE, IGLOO, SHIPWRECK, OCEAN_RUIN, PILLAGER_OUTPOST, WOODLAND_MANSION, ANCIENT_CITY, TRIAL_CHAMBERS, RUINED_PORTAL, NETHER_FORTRESS, BASTION];
-        let missing: Vec<&str> = all.iter().flat_map(|t| t.iter()).flat_map(|p| p.entries).map(|e| e.0).filter(|n| crate::items::item_by_name(n).is_none()).collect();
+        let all = [DESERT_PYRAMID, JUNGLE_TEMPLE, MINESHAFT, STRONGHOLD, VILLAGE, IGLOO, SHIPWRECK, OCEAN_RUIN, PILLAGER_OUTPOST, WOODLAND_MANSION, ANCIENT_CITY, TRIAL_CHAMBERS, RUINED_PORTAL, NETHER_FORTRESS, BASTION, END_CITY, MONSTER_ROOM, TRIAL_SPAWNER_REWARD, VAULT, OMINOUS_VAULT];
+        let missing: Vec<&str> = all.iter().flat_map(|t| t.iter()).flat_map(|p| p.entries).map(|e| e.0).filter(|n| crate::items::item_by_name(split(n).0).is_none()).collect();
         assert!(missing.is_empty(), "unknown items: {missing:?}");
         // Structures without chest loot, and player chests, stay empty.
         mark((1, 2, 3), "normal_swamp_hut");
@@ -439,6 +453,16 @@ pub const NAMES: &[&str] = &[
 
 #[cfg(test)]
 mod book_tests {
+    #[test]
+    fn gear_is_enchanted_and_arrows_tipped() {
+        crate::blocks::init();
+        let gear: Vec<_> = (0..40).flat_map(|_| super::roll_named("end_city").unwrap()).filter(|s| crate::items::name_of(s.item.id) == Some("minecraft:diamond_sword")).collect();
+        assert!(!gear.is_empty() && gear.iter().all(|s| !crate::itemdata::ItemData::read(&s.item.user_data_buffer).enchants().is_empty()));
+        let vault: Vec<_> = (0..200u64).flat_map(|i| super::roll(super::VAULT, 27, i * 7919 + 1)).flatten().collect();
+        assert!(vault.iter().any(|s| crate::items::name_of(s.item.id) == Some("minecraft:arrow") && s.item.aux_value == 26), "poison arrows");
+        assert!(vault.iter().any(|s| crate::items::name_of(s.item.id) == Some("minecraft:potion") && s.item.aux_value == 31));
+    }
+
     #[test]
     fn enchanted_books_carry_an_enchantment() {
         crate::blocks::init();

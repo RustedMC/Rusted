@@ -35,6 +35,9 @@ mod connect;
 mod rcon;
 mod backup;
 mod guard;
+mod metrics;
+mod punish;
+mod structure;
 mod lectern;
 mod loot;
 mod minecart;
@@ -232,6 +235,7 @@ async fn main() {
     let frames_path = level_dir.join("frames.dat");
     frames::load(&frames_path);
     beds::load(&level_dir.join("beds.dat"));
+    useblock::load(&level_dir.join("notes.txt"));
     // The Nether and End generators (ported from PNX), on the same seed.
     {
         struct N(nether::Nether);
@@ -263,6 +267,7 @@ async fn main() {
     server.plugins.server_start(&server);
     // Hoppers players placed keep working after a restart.
     server.containers.hoppers.lock().extend(server.world.placed(|b| containers::kind(b) == Some(containers::Kind::Hopper)));
+    redstone::find_detectors(&server.world);
     let mobs_path = level_dir.join("mobs.txt");
     let loaded = server.mobs.load(&mobs_path, &HashMap::new());
     if loaded > 0 {
@@ -444,6 +449,9 @@ async fn main() {
                     Ok(false) => {}
                     Err(e) => println!("autosave failed: {e}"),
                 }
+                if let Err(e) = useblock::save_if_dirty(&chests_path.with_file_name("notes.txt")) {
+                    println!("note block and jukebox save failed: {e}");
+                }
                 if let Err(e) = beds::save_if_dirty(&chests_path.with_file_name("beds.dat")) {
                     println!("bed save failed: {e}");
                 }
@@ -465,6 +473,7 @@ async fn main() {
         tokio::spawn(async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
+                _ = terminated() => {}
                 _ = STOP.notified() => {}
             }
             srv.plugins.server_stop(&srv);
@@ -472,6 +481,9 @@ async fn main() {
                 // Everyone saves on the way out (sessions save when kicked).
                 let _ = events.send(players::Event::Kick { id: 0, message: "Server closed".into(), reason: players::Kick::Shutdown });
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if let Err(e) = useblock::save_if_dirty(&chests_path.with_file_name("notes.txt")) {
+                    println!("note block and jukebox save failed: {e}");
+                }
                 if let Err(e) = beds::save_if_dirty(&chests_path.with_file_name("beds.dat")) {
                     println!("bed save failed: {e}");
                 }
@@ -496,6 +508,7 @@ async fn main() {
         });
     }
     rcon::start(server.clone());
+    metrics::start(server.clone());
     login::prepare();
     // World backups every backup-interval minutes (the 10 s autosave keeps the files current).
     if config::get().backup_interval > 0
@@ -565,6 +578,16 @@ async fn main() {
             handle_login(conn, server).await;
         });
     }
+}
+
+/// Waits for SIGTERM, what `docker stop`, systemd and hosting panels send. Never on Windows.
+async fn terminated() {
+    #[cfg(unix)]
+    if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        s.recv().await;
+        return;
+    }
+    std::future::pending::<()>().await
 }
 
 static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();

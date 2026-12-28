@@ -56,3 +56,27 @@ sudo systemctl restart rusted
 
 The same steps work on any Linux machine. Friends outside your network also need you to
 forward port `19132` (UDP and TCP) on your router to that machine.
+
+## Docker
+
+```bash
+git clone https://github.com/RustedMC/Rusted.git && cd Rusted
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+Worlds, players, plugins and `server.properties` are kept in the `rusted` volume. `docker attach rusted`
+opens the console (leave it with Ctrl+P, Ctrl+Q), and `docker stop rusted` saves everything first.
+
+## Graphs with Prometheus
+
+Set `metrics-address=127.0.0.1:9100` in `server.properties`, restart, and add this to `prometheus.yml`:
+
+```yaml
+scrape_configs:
+  - job_name: rusted
+    static_configs:
+      - targets: ["127.0.0.1:9100"]
+```
+
+You get `rusted_players_online`, `rusted_tps`, `rusted_tick_ms_p95`, `rusted_memory_bytes`,
+`rusted_part_ms` (each part of the server) and `rusted_plugin_ms_total` (each plugin).

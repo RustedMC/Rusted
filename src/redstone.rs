@@ -900,13 +900,17 @@ fn tripwire(w: &World, p: Pos, b: i32, step: &mut Step) {
     }
 }
 
-/// Daylight detectors seen so far (placed, or touched by a redstone update).
-/// shortcut: forgotten on restart until something next to them changes; scan chunks on load
-/// if that matters.
+/// Daylight detectors seen so far (placed, or touched by a redstone update). Placed ones are
+/// found again at startup (`find_detectors`).
 static DETECTORS: Mutex<Option<HashSet<Pos>>> = Mutex::new(None);
 
 fn detectors() -> parking_lot::MappedMutexGuard<'static, HashSet<Pos>> {
     parking_lot::MutexGuard::map(DETECTORS.lock(), |d| d.get_or_insert_with(HashSet::new))
+}
+
+/// At startup: daylight detectors players placed keep following the sun.
+pub fn find_detectors(world: &World) {
+    detectors().extend(world.placed(|b| name(b).starts_with("daylight_detector")));
 }
 
 /// Level a daylight detector gives at `time` (0-24000): 15 around noon, 0 at night, and the

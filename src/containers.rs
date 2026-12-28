@@ -492,7 +492,11 @@ impl Containers {
             let page = crate::lectern::pages_open().lock().get(&pos).copied().unwrap_or(0).clamp(0, last);
             return Some(if last == 0 { 15 } else { 1 + (14 * page / last) as u8 });
         }
-        let k = kind(world.get(pos.0, pos.1, pos.2)).filter(|k| !ui_only(*k))?;
+        let b = world.get(pos.0, pos.1, pos.2);
+        if let Some(v) = crate::useblock::comparator(b, pos) {
+            return Some(v);
+        }
+        let k = kind(b).filter(|k| !ui_only(*k))?;
         let n = open_slots(k);
         let map = self.map.lock();
         let Some(slots) = map.get(&pos) else { return Some(0) };

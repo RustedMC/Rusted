@@ -270,7 +270,9 @@ Mob positions are `(f32, f32, f32)`.
 | `on_packet_send(server, player, packet: &str)` | A packet is about to go to the player | yes |
 | `on_permission_check(server, player: &str, node: &str, allowed: &mut bool)` | Decide whether a player has a permission | |
 | `on_plugin_enable(server, name: &str)` | A plugin was loaded, at startup | |
-| `on_cheat(server, player, check: &str, detail: &str)` | A player failed an anti-cheat check (reach, break speed, speed, fly, teleport) | yes (lets it pass) |
+| `on_menu_click(server, player, menu: i32, slot: i32, item: &str)` | A click in a chest menu opened by a runtime plugin | |
+| `on_message(server, from: &str, text: &str)` | Another plugin sent this one a message | |
+| `on_cheat(server, player, check: &str, detail: &str)` | A player failed an anti-cheat check (reach, wall, break speed, eating, speed, fly, teleport) | yes (lets it pass) |
 | `on_book_edit(server, player, page: i32, text: &str)` | Writing in a book and quill | yes |
 | `on_book_sign(server, player, title: &str)` | Signing a book and quill | yes |
 | `on_frame_place(server, player, pos, item: &str)` | Putting an item in an item frame | yes |

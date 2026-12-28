@@ -1,0 +1,10 @@
+target
+docs
+worlds
+players
+backups
+plugins
+logs
+crash-reports
+*.pem
+.git

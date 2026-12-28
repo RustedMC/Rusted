@@ -11,6 +11,8 @@
 //! play_sound, effect, damage, give_xp, kick, title, actionbar, show_form, query, get_data, set_data.
 //! Events are only turned into Lua tables for kinds some script listens to.
 
+mod pattern;
+
 use piccolo::{Callback, CallbackReturn, Closure, Context, Executor, Lua, StashedExecutor, Table, Value as LuaValue};
 use rusted_plugin::{Event, Value, plugin};
 use std::cell::RefCell;
@@ -36,7 +38,69 @@ function table.concat(t, sep)
   return s
 end
 function string.rep(s, n) local r = ""; for _ = 1, n do r = r .. s end; return r end
-string.find = __find
+function string.find(s, p, init, plain)
+  if plain then return __find(s, p, init) end
+  return __match(s, p, init)
+end
+function string.match(s, p, init)
+  local r = table.pack(__match(s, p, init))
+  if r[1] == nil then return nil end
+  if r.n == 2 then return string.sub(s, r[1], r[2]) end
+  return table.unpack(r, 3, r.n)
+end
+function string.gmatch(s, p)
+  local at = 1
+  return function()
+    if at > #s + 1 then return nil end
+    local r = table.pack(__match(s, p, at))
+    if r[1] == nil then at = #s + 2; return nil end
+    -- an empty match moves on by one, or it would never end
+    if r[2] >= at then at = r[2] + 1 else at = at + 1 end
+    if r[2] < r[1] then at = r[1] + 1 end
+    if r.n == 2 then return string.sub(s, r[1], r[2]) end
+    return table.unpack(r, 3, r.n)
+  end
+end
+function string.gsub(s, p, to, max)
+  local out, at, n = "", 1, 0
+  while at <= #s + 1 and (max == nil or n < max) do
+    local r = table.pack(__match(s, p, at))
+    if r[1] == nil then break end
+    n = n + 1
+    local whole = string.sub(s, r[1], r[2])
+    local first = r.n == 2 and whole or r[3]
+    local new
+    if type(to) == "function" then
+      if r.n == 2 then new = to(whole) else new = to(table.unpack(r, 3, r.n)) end
+    elseif type(to) == "table" then
+      new = to[first]
+    else
+      local caps = { [0] = whole }
+      for i = 3, r.n do caps[i - 2] = r[i] end
+      if r.n == 2 then caps[1] = whole end
+      new = __expand(to, caps[0], tostring(caps[1]), tostring(caps[2] or ""), tostring(caps[3] or ""), tostring(caps[4] or ""))
+    end
+    out = out .. string.sub(s, at, r[1] - 1) .. ((new == nil or new == false) and whole or tostring(new))
+    if r[2] < r[1] then
+      out = out .. string.sub(s, r[1], r[1])
+      at = r[1] + 1
+    else
+      at = r[2] + 1
+    end
+    if string.sub(p, 1, 1) == "^" then break end
+  end
+  return out .. string.sub(s, at), n
+end
+function string.split(s, sep)
+  local out, at = {}, 1
+  while true do
+    local a, b = __find(s, sep, at)
+    if not a then out[#out + 1] = string.sub(s, at); return out end
+    out[#out + 1] = string.sub(s, at, a - 1)
+    at = b + 1
+  end
+end
+function mobs_near(x, y, z, radius) return __mobs(x, y, z, radius) end
 string.format = __format
 local handlers = {}
 function on(kind, f)
@@ -84,6 +148,39 @@ fn json_to_lua<'gc>(ctx: Context<'gc>, v: &Value) -> LuaValue<'gc> {
 #[collect(require_static)]
 struct Static<T: 'static>(T);
 
+/// A Lua value as JSON text; a string is taken to be JSON already. Tables with a 1 are lists.
+fn to_json<'gc>(ctx: Context<'gc>, v: LuaValue<'gc>) -> String {
+    if let LuaValue::String(s) = v {
+        return String::from_utf8_lossy(s.as_bytes()).into_owned();
+    }
+    lua_to_json(ctx, v, 0).to_string()
+}
+
+fn lua_to_json<'gc>(ctx: Context<'gc>, v: LuaValue<'gc>, depth: u32) -> Value {
+    match v {
+        LuaValue::Boolean(b) => Value::Bool(b),
+        LuaValue::Integer(i) => i.into(),
+        LuaValue::Number(n) => serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number),
+        LuaValue::String(s) => Value::String(String::from_utf8_lossy(s.as_bytes()).into_owned()),
+        LuaValue::Table(t) if depth < 32 => {
+            let len = t.length();
+            if len > 0 {
+                return Value::Array((1..=len).map(|i| lua_to_json(ctx, t.get_value(ctx, LuaValue::Integer(i)), depth + 1)).collect());
+            }
+            let map: serde_json::Map<String, Value> = t
+                .iter()
+                .filter_map(|(k, v)| match k {
+                    LuaValue::String(k) => Some((String::from_utf8_lossy(k.as_bytes()).into_owned(), lua_to_json(ctx, v, depth + 1))),
+                    LuaValue::Integer(k) => Some((k.to_string(), lua_to_json(ctx, v, depth + 1))),
+                    _ => None,
+                })
+                .collect();
+            Value::Object(map)
+        }
+        _ => Value::Null,
+    }
+}
+
 /// Registers a global that takes `A` and returns nothing.
 fn global<A: 'static + for<'a> piccolo::FromMultiValue<'a>>(ctx: Context<'_>, name: &'static str, f: fn(A)) {
     let cb = Callback::from_fn_with(&ctx, Static(f), |f, ctx, _, mut stack| {
@@ -115,7 +212,11 @@ fn install(ctx: Context<'_>) {
     global(ctx, "kick", |(p, m): (i64, String)| r::kick(p, &m));
     global(ctx, "title", |(p, m): (i64, String)| r::title(p, &m));
     global(ctx, "actionbar", |(p, m): (i64, String)| r::actionbar(p, &m));
-    global(ctx, "show_form", |(p, id, j): (i64, i32, String)| r::show_form(p, id, &j));
+    global(ctx, "remove_mob", |id: i64| r::remove_mob(id));
+    global(ctx, "teleport_mob", |(id, x, y, z): (i64, f32, f32, f32)| r::teleport_mob(id, x, y, z));
+    global(ctx, "damage_mob", |(id, n): (i64, f32)| r::damage_mob(id, n));
+    global(ctx, "heal_mob", |(id, n): (i64, f32)| r::heal_mob(id, n));
+    global(ctx, "send_message", |(to, text): (String, String)| r::send_message(&to, &text));
     global(ctx, "set_data", |(k, v): (String, String)| r::set_data(&k, &v));
     global(ctx, "__want", |k: String| WANTED.with(|w| w.borrow_mut().insert(k)).then_some(()).unwrap_or(()));
     global(ctx, "__register", |(n, d): (String, String)| r::register_command(&n, &d));
@@ -132,7 +233,61 @@ fn install(ctx: Context<'_>) {
         stack.push_back(n);
         Ok(CallbackReturn::Return)
     }));
-    // shortcut: plain substring search only, no Lua patterns; add a pattern matcher if scripts need it.
+    // __match(s, pattern, init): start, end and the captures, or nil.
+    let _ = ctx.set_global("__match", Callback::from_fn(&ctx, |ctx, _, mut stack| {
+        let (s, p, init): (piccolo::String, piccolo::String, Option<i64>) = stack.consume(ctx)?;
+        let (s, p) = (s.as_bytes(), p.as_bytes());
+        let from = match init.unwrap_or(1) {
+            n if n < 0 => s.len().saturating_sub(n.unsigned_abs() as usize),
+            n => n.max(1) as usize - 1,
+        };
+        match pattern::find(s, p, from).filter(|_| from <= s.len()) {
+            Some((a, b, caps)) => {
+                stack.push_back(LuaValue::Integer(a as i64 + 1));
+                stack.push_back(LuaValue::Integer(b as i64));
+                for c in caps {
+                    stack.push_back(match c {
+                        pattern::Capture::Text(a, b) => LuaValue::String(ctx.intern(&s[a..b])),
+                        pattern::Capture::At(a) => LuaValue::Integer(a as i64 + 1),
+                    });
+                }
+            }
+            None => stack.push_back(LuaValue::Nil),
+        }
+        Ok(CallbackReturn::Return)
+    }));
+    // __expand("%1-%0", whole, first, second, third, fourth) for gsub.
+    let _ = ctx.set_global("__expand", Callback::from_fn(&ctx, |ctx, _, mut stack| {
+        let (to, caps): (String, piccolo::Variadic<Vec<String>>) = stack.consume(ctx)?;
+        let (mut out, mut it) = (String::new(), to.chars());
+        while let Some(c) = it.next() {
+            match (c, if c == '%' { it.next() } else { None }) {
+                ('%', Some(d)) if d.is_ascii_digit() => out.push_str(caps.get(d as usize - '0' as usize).map_or("", String::as_str)),
+                ('%', Some(d)) => out.push(d),
+                _ => out.push(c),
+            }
+        }
+        stack.push_back(LuaValue::String(ctx.intern(out.as_bytes())));
+        Ok(CallbackReturn::Return)
+    }));
+    // Tables become JSON for menus and forms; mobs come back as a table.
+    let _ = ctx.set_global("show_menu", Callback::from_fn(&ctx, |ctx, _, mut stack| {
+        let (player, menu, title, items): (i64, i32, String, LuaValue) = stack.consume(ctx)?;
+        rusted_plugin::show_menu(player, menu, &title, &to_json(ctx, items));
+        Ok(CallbackReturn::Return)
+    }));
+    let _ = ctx.set_global("show_form", Callback::from_fn(&ctx, |ctx, _, mut stack| {
+        let (player, id, form): (i64, i32, LuaValue) = stack.consume(ctx)?;
+        rusted_plugin::show_form(player, id, &to_json(ctx, form));
+        Ok(CallbackReturn::Return)
+    }));
+    let _ = ctx.set_global("__mobs", Callback::from_fn(&ctx, |ctx, _, mut stack| {
+        let (x, y, z, r): (f64, f64, f64, f64) = stack.consume(ctx)?;
+        let list: Value = serde_json::from_str(&rusted_plugin::query(&format!("mobs {x} {y} {z} {r}"))).unwrap_or(Value::Array(vec![]));
+        stack.push_back(json_to_lua(ctx, &list));
+        Ok(CallbackReturn::Return)
+    }));
+    // Plain text search.
     let _ = ctx.set_global("__find", Callback::from_fn(&ctx, |ctx, _, mut stack| {
         let (s, sub, init): (String, String, Option<i64>) = stack.consume(ctx)?;
         let from = (init.unwrap_or(1).max(1) as usize - 1).min(s.len());
@@ -245,8 +400,7 @@ fn event(e: &Event) -> bool {
         let mut l = l.borrow_mut();
         let Some(lua) = l.as_mut() else { return true };
         let ex = lua.try_enter(|ctx| {
-            let f = ctx.get_global("__dispatch");
-            let piccolo::Value::Function(f) = f else { return Err(piccolo::Error::from_value(LuaValue::Nil)) };
+            let f: piccolo::Function = ctx.get_global("__dispatch")?;
             let args = (ctx.intern(e.kind().as_bytes()), json_to_lua(ctx, &e.0));
             Ok(ctx.stash(Executor::start(ctx, f, args)))
         });

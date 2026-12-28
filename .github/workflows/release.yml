@@ -44,6 +44,34 @@ jobs:
           name: ${{ matrix.file }}
           path: ${{ matrix.file }}
 
+  # More platforms. A failure here doesn't hold the release back.
+  extra:
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            file: rusted-linux-arm64.tar.gz
+          - os: macos-latest
+            file: rusted-macos-arm64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - run: |
+          mkdir -p pkg/data pkg/licenses
+          cp target/release/rusted deploy/start.sh deploy/rusted.service pkg/
+          cp LICENSE LICENSE-GPL LICENSE-APACHE NOTICE.md pkg/licenses/
+          cp data/structures.nbt pkg/data/
+          chmod +x pkg/rusted pkg/start.sh
+          tar -czf ${{ matrix.file }} -C pkg .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
+
   # Optional scripting plugins: separate downloads, not in the server zip.
   scripting:
     runs-on: ubuntu-latest
@@ -60,7 +88,7 @@ jobs:
           path: "*.wasm"
 
   publish:
-    needs: [build, scripting]
+    needs: [build, scripting, extra]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -76,6 +104,8 @@ jobs:
           files: |
             rusted-windows-x64.zip
             rusted-linux-x64.tar.gz
+            rusted-linux-arm64.tar.gz
+            rusted-macos-arm64.tar.gz
             lua.wasm
             js.wasm
           body: |

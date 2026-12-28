@@ -411,7 +411,7 @@ fn librarian(r: &mut JavaRandom, t: &mut T) {
 }
 
 fn cartographer(r: &mut JavaRandom, t: &mut T) {
-    // TODO: explorer maps are plain filled_map with PNX's damage (3/4/14), no structure search until we can locate structures
+    // Explorer maps (filled_map 3/4/14): maps::explorer finds the structure when one is bought.
     t.t(it("paper", 0, 24), em(1), 16, 1, 2, 0.05);
     t.t(em(7), one("empty_map"), 12, 1, 1, 0.05);
     t.t(it("glass_pane", 0, 11), em(1), 16, 2, 10, 0.05);

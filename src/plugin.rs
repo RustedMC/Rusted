@@ -1061,8 +1061,15 @@ pub trait Plugin: Send + Sync {
     /// Plugin `name` was loaded (every plugin hears about every plugin, itself included), at startup.
     fn on_plugin_enable(&self, _server: &Server, _name: &str) {}
 
-    /// A player failed an anti-cheat `check`: "reach", "break speed", "speed", "fly" or
-    /// "teleport". Return false to let it pass.
+    /// A player clicked `slot` in the chest menu a plugin opened with id `menu`; `item` is what's
+    /// there ("" if empty). They can't take anything.
+    fn on_menu_click(&self, _server: &Server, _player: &PlayerInfo, _menu: i32, _slot: i32, _item: &str) {}
+
+    /// Plugin `from` sent this plugin a message.
+    fn on_message(&self, _server: &Server, _from: &str, _text: &str) {}
+
+    /// A player failed an anti-cheat `check`: "reach", "wall", "break speed", "eating",
+    /// "speed", "fly" or "teleport". Return false to let it pass.
     fn on_cheat(&self, _server: &Server, _player: &PlayerInfo, _check: &str, _detail: &str) -> bool {
         true
     }
@@ -1857,6 +1864,30 @@ impl Plugins {
         self.each(|pl| pl.on_mending_repair(s, player, points));
     }
 
+    pub fn menu_click(&self, s: &Server, p: &PlayerInfo, menu: i32, slot: i32, item: &str) {
+        self.each(|pl| pl.on_menu_click(s, p, menu, slot, item));
+    }
+
+    /// Hands `text` to the plugin called `to`. False if there's none. Plugins answering each
+    /// other forever are cut off.
+    pub fn message(&self, s: &Server, to: &str, from: &str, text: &str) -> bool {
+        thread_local!(static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        if DEPTH.get() >= 8 {
+            println!("Plugins {from} and {to} keep messaging each other: stopped");
+            return false;
+        }
+        let Some(i) = self.list.iter().position(|p| p.name().eq_ignore_ascii_case(to)) else { return false };
+        DEPTH.set(DEPTH.get() + 1);
+        self.timed(i, |p| p.on_message(s, from, text));
+        DEPTH.set(DEPTH.get() - 1);
+        true
+    }
+
+    /// Time each plugin has spent in events since the last /timings reset, in ms.
+    pub fn spent_ms(&self) -> Vec<(&str, f64)> {
+        self.list.iter().zip(&self.spent).map(|(p, s)| (p.name(), s.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6)).collect()
+    }
+
     pub fn cheat(&self, s: &Server, player: &PlayerInfo, check: &str, detail: &str) -> bool {
         self.cancellable(|pl| pl.on_cheat(s, player, check, detail))
     }
@@ -2597,7 +2628,9 @@ mod tests {
         let t = plugins.timings(true);
         let (slow, boom) = (t.find("slow").unwrap(), t.find("noboom").unwrap());
         assert!(slow < boom, "busiest first: {t}");
-        assert!(t.contains("slow§f: 2") || t.contains("slow§f: 3"), "about 20 ms: {t}");
+        // At least the 20 ms it sleeps; a busy computer takes longer.
+        let ms: f64 = t.split("slow§f: ").nth(1).and_then(|r| r.split(' ').next()).unwrap().parse().unwrap();
+        assert!(ms >= 19.0, "{t}");
         assert!(plugins.timings(false).contains("slow§f: 0.0"), "reset to zero");
     }
 

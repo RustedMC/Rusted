@@ -51,7 +51,14 @@ enum Action {
     Kick(i64, String),
     Title(i64, String, bool),
     Form(i64, u32, String),
+    Menu(i64, i32, String, String),
+    Mob(i64, String, (f32, f32, f32)),
+    Message(String, String),
 }
+
+/// The newest plugin API this server speaks. A plugin that exports `rusted_api() -> i32` with a
+/// higher number was built for a newer server and is refused, instead of failing halfway.
+const API_VERSION: i32 = 2;
 
 #[derive(Default)]
 struct Host {
@@ -90,6 +97,14 @@ fn answer(h: &Host, request: &str) -> String {
         (Some("player"), Some(s)) => f.get(1).and_then(|n| s.find_by_name(n)).and_then(|id| s.get(id)).map_or(String::new(), |p| player_json(&p).to_string()),
         (Some("players"), Some(s)) => Value::Array(s.all().iter().map(player_json).collect()).to_string(),
         (Some("time"), Some(s)) => s.time().to_string(),
+        (Some("now"), _) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()).to_string(),
+        // Mobs within r blocks (at most 128), nearest first.
+        (Some("mobs"), Some(s)) => {
+            let v: Vec<f32> = f[1..].iter().filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
+            let [x, y, z, r] = v[..] else { return String::new() };
+            let list = s.mobs.survey((x, y, z), r.clamp(0.0, 128.0)).unwrap_or_default();
+            Value::Array(list.into_iter().map(|(id, k, p, hp)| json!({ "id": id, "kind": k.identifier(), "pos": [p.0, p.1, p.2], "health": hp })).collect()).to_string()
+        }
         // Script loaders (lua.wasm, js.wasm) read plugins/<name>/: [{"file":..,"code":..}], 1 MB max.
         (Some("scripts"), _) => {
             let mut files: Vec<_> = std::fs::read_dir(std::path::Path::new("plugins").join(&h.name))
@@ -253,6 +268,21 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::Error> {
             c.data_mut().actions.push(Action::Form(to, id as u32, s));
         }
     })?;
+    l.func_wrap("rusted", "show_menu", |mut c: Caller<'_, Host>, to: i64, menu: i32, tp: i32, tn: i32, p: i32, n: i32| {
+        if let (Some(t), Some(items)) = (read_str(&c, tp, tn), read_str(&c, p, n)) {
+            c.data_mut().actions.push(Action::Menu(to, menu, t, items));
+        }
+    })?;
+    l.func_wrap("rusted", "mob", |mut c: Caller<'_, Host>, id: i64, p: i32, n: i32, x: f32, y: f32, z: f32| {
+        if let Some(what) = read_str(&c, p, n) {
+            c.data_mut().actions.push(Action::Mob(id, what, (x, y, z)));
+        }
+    })?;
+    l.func_wrap("rusted", "send_message", |mut c: Caller<'_, Host>, tp: i32, tn: i32, p: i32, n: i32| {
+        if let (Some(to), Some(text)) = (read_str(&c, tp, tn), read_str(&c, p, n)) {
+            c.data_mut().actions.push(Action::Message(to, text));
+        }
+    })?;
     l.func_wrap("rusted", "query", |mut c: Caller<'_, Host>, p: i32, n: i32| -> i32 {
         let Some(req) = read_str(&c, p, n) else { return 0 };
         let a = answer(c.data(), &req);
@@ -288,11 +318,22 @@ pub fn load(name: &str, bytes: &[u8]) -> Result<WasmPlugin, String> {
     let mut store = Store::new(&engine, Host { name: name.to_string(), ..Host::default() });
     let instance = linker(&engine)
         .and_then(|l| l.instantiate_and_start(&mut store, &module))
-        .map_err(|e| format!("could not start: {e}"))?;
+        .map_err(|e| match e.to_string() {
+            // It calls a function this server doesn't have.
+            e if e.contains("cannot find definition for import") => format!("needs a newer version of Rusted ({e})"),
+            e => format!("could not start: {e}"),
+        })?;
     let alloc = instance.get_typed_func::<i32, i32>(&store, "rusted_alloc").map_err(|_| "missing export rusted_alloc".to_string())?;
     let event = instance.get_typed_func::<(i32, i32), i32>(&store, "rusted_event").map_err(|_| "missing export rusted_event".to_string())?;
     if instance.get_memory(&store, "memory").is_none() {
         return Err("missing export memory".into());
+    }
+    if let Ok(api) = instance.get_typed_func::<(), i32>(&store, "rusted_api") {
+        let _ = store.set_fuel(FUEL_PER_CALL);
+        let wants = api.call(&mut store, ()).map_err(|e| format!("rusted_api failed: {e}"))?;
+        if wants > API_VERSION {
+            return Err(format!("needs plugin API {wants}, this server has {API_VERSION}: update Rusted"));
+        }
     }
     if let Ok(init) = instance.get_typed_func::<(), ()>(&store, "rusted_init") {
         store.data_mut().initializing = true;
@@ -333,6 +374,34 @@ pub fn load_dir(dir: &str) -> Vec<Box<dyn Plugin>> {
 
 fn name_of(item: &str) -> String {
     if item.contains(':') { item.to_string() } else { format!("minecraft:{item}") }
+}
+
+/// A menu's 27 slots from JSON: `[{"slot": 0, "item": "diamond", "count": 1, "name": "Buy",
+/// "lore": ["Costs 5"]}]`. Items without a slot go in order. None if it isn't a list.
+fn menu_items(json: &str) -> Option<Vec<Option<crate::inventory::Stack>>> {
+    use crate::itemdata::{ItemData, Tag};
+    let list: Vec<Value> = serde_json::from_str(json).ok()?;
+    let mut out = vec![None; crate::inventory::CHEST_SLOTS];
+    for (i, v) in list.iter().enumerate() {
+        let slot = v["slot"].as_u64().unwrap_or(i as u64) as usize;
+        let (Some(place), Some(mut item)) = (out.get_mut(slot), v["item"].as_str().and_then(|n| crate::items::item_by_name(&name_of(n)))) else { continue };
+        let mut display = Vec::new();
+        if let Some(n) = v["name"].as_str() {
+            display.push(("Name".to_string(), Tag::String(n.to_string())));
+        }
+        let lore: Vec<Tag> = v["lore"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|l| Tag::String(l.to_string())).collect();
+        if !lore.is_empty() {
+            display.push(("Lore".to_string(), Tag::List(8, lore)));
+        }
+        if !display.is_empty() {
+            let mut d = ItemData::read(&item.user_data_buffer);
+            d.set("display", Tag::Compound(display));
+            item.user_data_buffer = d.write();
+        }
+        let count = v["count"].as_i64().unwrap_or(1).clamp(1, crate::items::max_stack(item.id) as i64) as i8;
+        *place = Some(crate::inventory::Stack { item, count, net_id: 0 });
+    }
+    Some(out)
 }
 
 fn player_json(p: &PlayerInfo) -> Value {
@@ -440,6 +509,33 @@ impl WasmPlugin {
                         filtered_title_text: text,
                     }));
                     let _ = server.events.send(Event::Packet { to, packet: Box::new(packet) });
+                }
+                Action::Menu(to, menu, title, items) => match menu_items(&items) {
+                    Some(slots) => {
+                        let names: Vec<String> = slots.iter().map(|s| s.as_ref().and_then(|s| crate::items::name_of(s.item.id)).unwrap_or("").to_string()).collect();
+                        crate::ui::menu(server, to, &title, slots, move |s, p, slot| {
+                            s.plugins.menu_click(s, p, menu, slot as i32, names.get(slot).map_or("", String::as_str));
+                            true
+                        });
+                    }
+                    None => println!("[{}] show_menu: the items aren't a valid list", self.name),
+                },
+                Action::Mob(id, what, at) => match what.as_str() {
+                    "remove" => {
+                        server.mobs.vanish(server, id);
+                    }
+                    "teleport" if [at.0, at.1, at.2].iter().all(|v| v.is_finite()) => server.mobs.put_at(id, at),
+                    "damage" if at.0.is_finite() && at.0 > 0.0 => {
+                        let from = server.mobs.pos_of(id).unwrap_or_default();
+                        server.mobs.hurt(server, id, at.0, from, None);
+                    }
+                    "heal" if at.0.is_finite() && at.0 > 0.0 => server.mobs.heal(id, at.0),
+                    _ => println!("[{}] mob: use remove, teleport, damage or heal", self.name),
+                },
+                Action::Message(to, text) => {
+                    if !server.plugins.message(server, &to, &self.name, &text) {
+                        println!("[{}] no plugin called {to} to message", self.name);
+                    }
                 }
                 Action::Form(to, form_id, json) => {
                     let packet = crate::Protocol::ModalFormRequestPacket(Box::new(bedrock::protocol::v662::packets::ModalFormRequestPacket { form_id, form_ui_json: json }));
@@ -1434,6 +1530,14 @@ impl Plugin for WasmPlugin {
         }
     }
 
+    fn on_menu_click(&self, server: &Server, player: &PlayerInfo, menu: i32, slot: i32, item: &str) {
+        self.notify(server, json!({ "event": "menu_click", "player": player_json(player), "menu": menu, "slot": slot, "item": item }));
+    }
+
+    fn on_message(&self, server: &Server, from: &str, text: &str) {
+        self.notify(server, json!({ "event": "plugin_message", "from": from, "text": text }));
+    }
+
     fn on_cheat(&self, server: &Server, player: &PlayerInfo, check: &str, detail: &str) -> bool {
         self.ask(server, json!({ "event": "cheat", "player": player_json(player), "check": check, "detail": detail }))
     }
@@ -1582,6 +1686,61 @@ mod tests {
         assert!(p.reload_with(&server, || Ok(b"not wasm".to_vec())).is_err());
         assert_eq!(p.on_command(&server, &me, "two", &[]).as_deref(), Some("twoyes"), "a bad file keeps the old copy");
         let _ = std::fs::remove_file(data_path(&name));
+    }
+
+    #[test]
+    fn menus_mobs_and_messages_from_scripts() {
+        crate::blocks::init();
+        let slots = menu_items(r#"[{"item":"diamond","count":5,"name":"\u00a7bBuy","lore":["Costs 5"]},{"slot":26,"item":"minecraft:barrier"},{"slot":99,"item":"dirt"},{"item":"nonsense"}]"#).unwrap();
+        assert_eq!(slots.len(), 27);
+        assert_eq!(slots[0].as_ref().map(|s| (crate::items::name_of(s.item.id), s.count)), Some((Some("minecraft:diamond"), 5)));
+        assert!(slots[26].is_some() && slots.iter().flatten().count() == 2);
+        assert!(menu_items("{}").is_none() && menu_items("junk").is_none());
+        let server = Server::new();
+        let at = (7000.5, 70.0, 7000.5);
+        let id = server.mobs.spawn(&server, crate::mobs::Kind::Pig, at);
+        let host = Host { server: Some(server.clone()), ..Host::default() };
+        let found: Value = serde_json::from_str(&answer(&host, "mobs 7000 70 7000 10")).unwrap();
+        assert_eq!((found[0]["id"].as_i64(), found[0]["kind"].as_str()), (Some(id), Some("minecraft:pig")));
+        assert_eq!(answer(&host, "mobs 7100 70 7000 10"), "[]");
+        assert_eq!(answer(&host, "mobs x"), "");
+        server.mobs.vanish(&server, id);
+        assert_eq!(answer(&host, "mobs 7000 70 7000 10"), "[]");
+    }
+
+    #[test]
+    fn lua_patterns_and_menus_in_the_real_loader() {
+        let Ok(bytes) = std::fs::read("docs/examples/lua/target/wasm32-unknown-unknown/release/lua.wasm") else { return };
+        let name = format!("luapat_test_{}", std::process::id());
+        let dir = std::path::Path::new("plugins").join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("a.lua"),
+            r#"local function show(...) local t = table.pack(...); local o = {}; for i = 1, t.n do o[i] = tostring(t[i]) end; return table.concat(o, ",") end
+               command("t", "", function(e)
+                 local w = {}
+                 for x in string.gmatch("one two  three", "%a+") do w[#w + 1] = x end
+                 local kv = {}
+                 for k, v in string.gmatch("a=1, b=2", "(%w+)=(%w+)") do kv[#kv + 1] = k .. v end
+                 reply(table.concat({
+                   show(string.find("hello world", "wor")), show(string.find("a.b", ".", 1, true)), show(string.match("pos 12,-7", "(%d+),(-?%d+)")),
+                   show(string.match("key: value", "%a+$")), table.concat(w, "+"), table.concat(kv, "+"),
+                   show(string.gsub("hello", "l", "L")), show(string.gsub("a b", "(%w) (%w)", "%2 %1")), show(string.gsub("abc", "%w", function(c) return c .. "." end)),
+                   show(string.gsub("$name!", "%$(%w+)", { name = "Bob" })), table.concat(string.split("x;y;;z", ";"), "|"), show(string.find("abc", "%")),
+                 }, " / "))
+                 show_menu(e.player.id, 7, "Shop", { { slot = 0, item = "diamond", name = "Buy" }, { slot = 4, item = "barrier" } })
+               end)"#,
+        )
+        .unwrap();
+        let p = load(&name, &bytes).expect("loads");
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = Server::new();
+        let me = crate::players::tests::sample(1);
+        let want = "7,9 / 2,2 / 12,-7 / value / one+two+three / a1+b2 / heLLo,2 / b a,1 / a.b.c.,3 / Bob!,1 / x|y||z / nil";
+        assert_eq!(p.on_command(&server, &me, "t", &[]).as_deref(), Some(want));
+        let (title, slots) = crate::ui::menu_view(me.id).expect("the menu opened");
+        assert_eq!((title.as_str(), slots.iter().flatten().count()), ("Shop", 2));
+        crate::ui::menu_closed(me.id);
     }
 
     #[test]

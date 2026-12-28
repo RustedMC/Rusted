@@ -28,6 +28,7 @@ same `key=value` format as vanilla and PNX. Restart the server after editing.
 | `rcon.port` | `25575` | TCP port for RCON |
 | `rcon.password` | *(empty)* | Required: RCON won't start without one |
 | `online-mode` | `true` | Players must be signed in to Xbox Live, checked with Microsoft (needs internet). `false` lets anyone join under any name, operators included: private networks only |
+| `metrics-address` | *(empty)* | Serves players, tick times, memory and time per plugin for Prometheus and Grafana, for example at `127.0.0.1:9100`. Anyone who can reach the address can read them |
 | `anti-cheat` | `true` | Stops impossible movement, reach and block breaking |
 
 ## Console

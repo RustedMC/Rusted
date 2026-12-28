@@ -70,6 +70,18 @@ fn date(s: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", rem / 3600, rem / 60 % 60, rem % 60)
 }
 
+/// Game ticks in the last full second, times 100.
+static TPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn tps() -> f32 {
+    TPS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+}
+
+/// The last second's parts: (name, ms).
+pub fn parts() -> Vec<(&'static str, f32)> {
+    LAST_PARTS.lock().iter().map(|p| (p.0, p.1.as_secs_f32() * 1000.0)).collect()
+}
+
 /// The last second's parts, slowest first, as text.
 pub fn parts_text() -> String {
     let parts = LAST_PARTS.lock();
@@ -199,6 +211,7 @@ pub fn tick(server: &Server, work: Duration) {
         return;
     }
     let tps = (win.ticks as f32 / elapsed.as_secs_f32()).min(20.0);
+    TPS.store((tps * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
     // Roll the part timings over to "last second".
     {
         let mut list: Vec<(&'static str, Duration, u32, Duration)> = PARTS.lock().take().unwrap_or_default().into_iter().map(|(k, (t, n, m))| (k, t, n, m)).collect();

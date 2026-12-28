@@ -6,10 +6,26 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # Tests need data/structures.nbt, which isn't published (licence unclear), so CI only builds.
-      - run: cargo build --release
+      - run: cargo test --release
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t rusted .
+      # It starts, makes a world, and saves on `docker stop`.
+      - run: |
+          docker run -d --name rusted rusted
+          for i in $(seq 30); do docker logs rusted 2>&1 | grep -q "Players can join" && break; sleep 1; done
+          docker stop -t 30 rusted
+          docker logs rusted
+          docker logs rusted 2>&1 | grep -q "world saved, shutting down"

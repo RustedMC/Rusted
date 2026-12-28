@@ -414,6 +414,9 @@ pub(crate) fn pop_unsupported(server: &players::Server, id: i64, p: (i32, i32, i
         crate::beds::forget(p);
         crate::beds::forget(q);
     }
+    for (q, left) in physics::peeled(&server.world, p) {
+        server.set_block_quiet(id, q.0, q.1, q.2, left);
+    }
     for (q, b) in physics::unsupported(&server.world, p) {
         if let Some(framed) = crate::frames::take(q) {
             server.entities.drop_item(server, framed.item, 1, (q.0 as f32 + 0.5, q.1 as f32 + 0.25, q.2 as f32 + 0.5));

@@ -14,6 +14,8 @@ struct MapData {
     /// 0-4: each pixel covers 2^scale blocks.
     scale: u8,
     locked: bool,
+    /// Explorer maps: the structure's (x, z) and its marker.
+    target: Option<(i32, i32, u8)>,
     /// Drawn pixels and when (redrawn after a while so maps show new building).
     drawn: Option<(std::time::Instant, Vec<i32>)>,
 }
@@ -38,7 +40,8 @@ fn with_maps<R>(f: impl FnOnce(&mut HashMap<i64, MapData>) -> R) -> R {
                 let scale = p.get(4).copied().unwrap_or(0).clamp(0, 4) as u8;
                 let locked = p.get(5).copied().unwrap_or(0) != 0;
                 let drawn = if locked { load_locked(id).map(|px| (std::time::Instant::now(), px)) } else { None };
-                Some((id, MapData { center: (x as i32, z as i32), dim: dim as u8, scale, locked, drawn }))
+                let target = p.get(6..9).map(|t| (t[0] as i32, t[1] as i32, t[2] as u8));
+                Some((id, MapData { center: (x as i32, z as i32), dim: dim as u8, scale, locked, target, drawn }))
             })
             .collect()
     });
@@ -59,7 +62,8 @@ fn save(maps: &HashMap<i64, MapData>) {
         .iter()
         .map(|id| {
             let m = &maps[id];
-            format!("{id} {} {} {} {} {}\n", m.center.0, m.center.1, m.dim, m.scale, m.locked as u8)
+            let target = m.target.map_or(String::new(), |t| format!(" {} {} {}", t.0, t.1, t.2));
+            format!("{id} {} {} {} {} {}{target}\n", m.center.0, m.center.1, m.dim, m.scale, m.locked as u8)
         })
         .collect();
     if let Err(e) = crate::saves::write_atomic(file(), text) {
@@ -77,7 +81,38 @@ fn add(maps: &mut HashMap<i64, MapData>, m: MapData) -> i64 {
 /// A new map centred on the map grid square containing (x, z). Returns its id.
 pub fn create(x: f32, z: f32, dim: u8) -> i64 {
     let center = (grid(x.floor() as i32, 0), grid(z.floor() as i32, 0));
-    with_maps(|maps| add(maps, MapData { center, dim, scale: 0, locked: false, drawn: None }))
+    with_maps(|maps| add(maps, MapData { center, dim, scale: 0, locked: false, target: None, drawn: None }))
+}
+
+/// The structure a cartographer's explorer map (data value `kind`) leads to, and its marker.
+fn explores(kind: u32) -> Option<(&'static str, u8)> {
+    Some(match kind {
+        3 => ("ocean_monument", 1),
+        4 => ("woodland_mansion", 0),
+        14 => ("trial_chambers", 2),
+        _ => return None,
+    })
+}
+
+/// Turns a just-bought explorer map into a real one: a map around the nearest such structure to
+/// (x, z), marked on it. None if `item` isn't one, or there's none around.
+pub fn explorer(server: &Server, item: &bedrock::protocol::v2168::types::NetworkItemStackDescriptorV2, x: f32, z: f32) -> Option<bedrock::protocol::v2168::types::NetworkItemStackDescriptorV2> {
+    if crate::items::name_of(item.id) != Some("minecraft:filled_map") || crate::itemdata::ItemData::read(&item.user_data_buffer).get("map_uuid").is_some() {
+        return None;
+    }
+    let (what, marker) = explores(item.aux_value)?;
+    let (tx, tz) = server.world.locate(what, x as i32, z as i32)?;
+    // Vanilla: two steps zoomed out, so the way there fits.
+    let id = with_maps(|maps| add(maps, MapData { center: (grid(tx, 2), grid(tz, 2)), dim: crate::dims::OVERWORLD, scale: 2, locked: false, target: Some((tx, tz, marker)), drawn: None }));
+    let mut out = filled_map(id)?;
+    out.aux_value = item.aux_value;
+    Some(out)
+}
+
+/// Where (x, z) is on a map, in half pixels from its centre (what map markers use).
+fn marker_at(center: (i32, i32), scale: u8, x: i32, z: i32) -> (i8, i8) {
+    let at = |v: i32, c: i32| ((v - c) * 2 >> scale).clamp(-127, 127) as i8;
+    (at(x, center.0), at(z, center.1))
 }
 
 /// Cartography table with paper: a new map one scale further out, around the same spot.
@@ -86,7 +121,7 @@ pub fn zoom_out(id: i64) -> Option<i64> {
     with_maps(|maps| {
         let m = maps.get(&id).filter(|m| m.scale < 4 && !m.locked)?;
         let scale = m.scale + 1;
-        let zoomed = MapData { center: (grid(m.center.0, scale), grid(m.center.1, scale)), dim: m.dim, scale, locked: false, drawn: None };
+        let zoomed = MapData { center: (grid(m.center.0, scale), grid(m.center.1, scale)), dim: m.dim, scale, locked: false, target: m.target, drawn: None };
         Some(add(maps, zoomed))
     })
 }
@@ -101,7 +136,7 @@ pub fn lock(id: i64) -> Option<i64> {
             save_locked_pixels(maps.keys().max().copied().unwrap_or(0) + 1, p);
             (std::time::Instant::now(), p.clone())
         });
-        let locked = MapData { center: m.center, dim: m.dim, scale: m.scale, locked: true, drawn };
+        let locked = MapData { center: m.center, dim: m.dim, scale: m.scale, locked: true, target: m.target, drawn };
         Some(add(maps, locked))
     })
 }
@@ -188,13 +223,20 @@ fn top(server: &Server, x: i32, z: i32, dim: u8) -> (i32, Option<(u8, u8, u8)>) 
 /// steps up from the north and darker where it steps down, like vanilla.
 /// Zoomed out, each pixel shows the block at its corner (shortcut: vanilla blends the area;
 /// upgrade if zoomed maps look too noisy).
-fn draw(server: &Server, center: (i32, i32), dim: u8, scale: u8) -> Vec<i32> {
+///
+/// `known` maps (explorer maps) only show land that's been generated: drawing one must not
+/// generate a whole ocean.
+fn draw(server: &Server, center: (i32, i32), dim: u8, scale: u8, known: bool) -> Vec<i32> {
     let step = 1 << scale;
     let (x0, z0) = (center.0 - SIZE / 2 * step, center.1 - SIZE / 2 * step);
     let mut out = Vec::with_capacity((SIZE * SIZE) as usize);
     for pz in 0..SIZE {
         for px in 0..SIZE {
             let (x, z) = (x0 + px * step, z0 + pz * step);
+            if known && !(server.world.chunk_ready(x, z) && server.world.chunk_ready(x, z - step)) {
+                out.push(0);
+                continue;
+            }
             let (h, c) = top(server, x, z, dim);
             let Some((r, g, b)) = c else {
                 out.push(0); // transparent
@@ -211,16 +253,16 @@ fn draw(server: &Server, center: (i32, i32), dim: u8, scale: u8) -> Vec<i32> {
 
 /// The map data packet for map `id` (what the client asks for while holding it).
 pub fn packet(server: &Server, id: i64) -> Option<crate::Protocol> {
-    let (center, dim, scale, locked, cached) = with_maps(|maps| {
+    let (center, dim, scale, locked, target, cached) = with_maps(|maps| {
         let m = maps.get(&id)?;
         // Locked maps never redraw.
         let fresh = m.drawn.as_ref().filter(|(t, _)| m.locked || t.elapsed().as_secs() < 30).map(|(_, p)| p.clone());
-        Some((m.center, m.dim, m.scale, m.locked, fresh))
+        Some((m.center, m.dim, m.scale, m.locked, m.target, fresh))
     })?;
     let pixels = match cached {
         Some(p) => p,
         None => {
-            let p = draw(server, center, dim, scale);
+            let p = draw(server, center, dim, scale, target.is_some());
             with_maps(|maps| {
                 if let Some(m) = maps.get_mut(&id) {
                     m.drawn = Some((std::time::Instant::now(), p.clone()));
@@ -242,7 +284,16 @@ pub fn packet(server: &Server, id: i64) -> Option<crate::Protocol> {
         creation_map_ids: Some(vec![ActorUniqueID(id)]),
         scale: Some(scale as i8),
         tracked_actor_ids: Some(vec![]),
-        decorations: Some(vec![]),
+        decorations: Some(target.map_or(vec![], |(x, z, kind)| {
+            use bedrock::protocol::v2168::types::{MapDecoration, MapDecorationType as T};
+            let (x, y) = marker_at(center, scale, x, z);
+            let map_decoration_type = match kind {
+                0 => T::Mansion,
+                1 => T::Monument,
+                _ => T::TrialChambers,
+            };
+            vec![MapDecoration { map_decoration_type, rotation: 8, x, y, label: String::new(), color_argb: 0xFFFF_FFFF }]
+        })),
         width: Some(SIZE),
         height: Some(SIZE),
         start_x: Some(0),
@@ -265,6 +316,17 @@ mod tests {
         assert_eq!(super::grid(-65, 1), -192);
         assert_eq!(super::grid(191, 1), 64);
         assert_eq!(super::grid(192, 1), 320);
+    }
+
+    #[test]
+    fn explorer_maps_mark_their_structure() {
+        assert_eq!(super::marker_at((0, 0), 0, 10, -20), (20, -40));
+        assert_eq!(super::marker_at((64, 64), 2, 64 + 100, 64), (50, 0), "zoomed out");
+        assert_eq!(super::marker_at((0, 0), 0, 5000, 0).0, 127, "off the map sticks to its edge");
+        for kind in [3, 4, 14] {
+            assert!(crate::overworld::structures::names().contains(&super::explores(kind).unwrap().0), "{kind}");
+        }
+        assert!(super::explores(0).is_none());
     }
 
     #[test]

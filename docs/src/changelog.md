@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.8.3
+
+**A big batch of leftovers: vanilla details, moderation, hosting and plugin tools**
+
+**Moderation**
+- `/ban <player> [time] [reason]` and `/mute <player> [time] [reason]`, with times like `30m`, `12h` or `7d`. They end by themselves and follow the player's Xbox account, so a new name doesn't help. `/unmute` and `/mutelist` too. Old bans still count.
+- `/reload` reads `server.properties` and the ops, allowlist, ban and mute lists again without a restart.
+- The anti-cheat also stops hitting through walls and eating too fast.
+
+**Vanilla**
+- Explorer maps from cartographers point at a real structure.
+- Tipped arrows, potions with effects and enchanted gear in loot chests.
+- Axes knock a shield down for 5 seconds.
+- Vines, glow lichen and sculk veins cling to the face you click and fall when it goes. Tripwire hooks, cocoa and coral wall fans pop off too. Bells hang from ceilings.
+- Note block pitches and jukebox discs survive a restart, and so do daylight detectors.
+- Comparators read cakes, composters, cauldrons, end portal frames, beehives, respawn anchors and jukeboxes.
+- `/structure save`, `load` and `delete`, in game.
+
+**Hosting**
+- A Docker image and compose file in `deploy/`.
+- `metrics-address` serves players, TPS, tick times, memory and time per plugin for Prometheus and Grafana.
+- The server saves and shuts down properly on `docker stop` and `systemctl stop`.
+- Downloads for ARM Linux and Apple silicon Macs. These are new and untested on real machines.
+
+**Plugins**
+- `.wasm`, Lua and JavaScript plugins can open chest menus (`show_menu`, `menu_click`), find, move, hurt, heal and remove mobs, and message each other.
+- Lua has patterns: `string.match`, `gmatch`, `gsub` and `find`, plus `string.split`. **`string.find` now reads its text as a pattern**, like real Lua: for plain text with signs like `.` or `%`, use `string.find(s, x, 1, true)`.
+- Fixed: a Lua function called with fewer arguments than it takes could get leftover values instead of `nil`.
+- Type files for editors in `docs/types`.
+- A plugin built for a newer Rusted is refused with a clear message. Use the new `lua.wasm` and `js.wasm` with this version.
+
+**Fixes**
+- A damaged world file stops the start with a clear message and is left alone. Before, some kinds crashed the server without one. Every loader is now tested with thousands of damaged files.
+
 ## 0.8.2
 
 **Big security update: please update if anyone but your friends can reach your server**

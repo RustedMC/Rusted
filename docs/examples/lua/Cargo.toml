@@ -11,12 +11,16 @@ crate-type = ["cdylib"]
 
 [dependencies]
 serde_json = "1"
-gc-arena = "0.5"
+gc-arena = { git = "https://github.com/kyren/gc-arena", rev = "5a7534b883b703f23cfb8c3cfdf033460aa77ea9" }
 rusted-plugin = { path = "../../sdk/rusted-plugin" }
-piccolo = "0.3.3"
+# The released 0.3.3 leaves junk in arguments a script doesn't pass; this commit doesn't.
+piccolo = { git = "https://github.com/kyren/piccolo", rev = "ce709eb1dae5c543cbc78e7e12bb80249d88c55f" }
 getrandom02 = { package = "getrandom", version = "0.2", features = ["custom"] }
 
 [profile.release]
 opt-level = 3
 lto = true
 strip = true
+
+[patch.crates-io]
+rand = { path = "rand" }

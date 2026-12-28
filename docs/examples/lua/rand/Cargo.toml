@@ -1,0 +1,12 @@
+[package]
+name = "rand"
+version = "0.8.99"
+edition = "2024"
+publish = false
+
+[features]
+small_rng = []
+
+[dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
+rand_xoshiro = "0.6"

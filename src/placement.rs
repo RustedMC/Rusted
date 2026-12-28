@@ -239,6 +239,25 @@ pub fn orient(block: i32, click: &Click) -> Vec<((i32, i32, i32), i32)> {
         let upper = with(b, &[("minecraft:cardinal_direction", dir), ("upper_block_bit", State::Bool(true))]);
         return vec![((0, 0, 0), lower), ((0, 1, 0), upper)];
     }
+    // Vines and lichen hold on to the face you click.
+    if let "minecraft:vine" | "minecraft:glow_lichen" | "minecraft:sculk_vein" = bname {
+        return crate::physics::cling(b, click.face).map_or(vec![], |b| vec![((0, 0, 0), b)]);
+    }
+    // A tripwire hook sticks out of the wall you click (south 0, west 1, north 2, east 3).
+    if bname == "minecraft:tripwire_hook" {
+        let d = match click.face {
+            2 => 2,
+            3 => 0,
+            4 => 1,
+            5 => 3,
+            _ => return vec![],
+        };
+        return vec![((0, 0, 0), with(b, &[("direction", State::Int(d))]))];
+    }
+    // shortcut: a bell clicked onto a wall stands on the floor instead; its wall states need checking in-game.
+    if bname == "minecraft:bell" && click.face == 0 {
+        b = with(b, &[("attachment", State::Str("hanging".into()))]);
+    }
     if has_state(b, "head_piece_bit") && has_state(b, "direction") {
         // bed: foot here, head one further in the look direction
         let dir = State::Int(look.legacy());
@@ -347,6 +366,18 @@ mod tests {
         assert_eq!(state(one("lantern", 0), "hanging"), Some(&State::Bool(true)), "under a block");
         assert_eq!(state(one("lantern", 1), "hanging"), Some(&State::Bool(false)), "on top");
         assert_eq!(state(one("amethyst_cluster", 5), "minecraft:block_face"), Some(&State::Str("east".into())));
+    }
+
+    #[test]
+    fn hooks_stick_out_of_the_wall_and_vines_cling() {
+        let dir = |n: &str, face, key: &str| orient(id_of(n), &click(face, 0.5, 0.0)).first().map(|p| state(p.1, key).cloned());
+        // Clicking a wall's south side (3): the hook points south.
+        assert_eq!(dir("minecraft:tripwire_hook", 3, "direction"), Some(Some(State::Int(0))));
+        assert_eq!(dir("minecraft:tripwire_hook", 5, "direction"), Some(Some(State::Int(3))));
+        assert_eq!(dir("minecraft:tripwire_hook", 1, "direction"), None, "not on the floor");
+        assert_eq!(dir("minecraft:vine", 3, "vine_direction_bits"), Some(Some(State::Int(4))), "holds the wall to the north");
+        assert_eq!(dir("minecraft:glow_lichen", 1, "multi_face_direction_bits"), Some(Some(State::Int(1))), "lies on the floor");
+        assert_eq!(dir("minecraft:bell", 0, "attachment"), Some(Some(State::Str("hanging".into()))));
     }
 
     #[test]

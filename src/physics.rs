@@ -106,6 +106,25 @@ fn attached_to(b: i32) -> Option<(i32, i32, i32)> {
     if short == "ladder" || short.ends_with("wall_sign") || short == "wall_banner" {
         return wall(int("facing_direction"));
     }
+    // A tripwire hook points away from its wall, cocoa points at its log (south 0, west 1,
+    // north 2, east 3); a coral fan points away from its wall (west 0, east 1, north 2, south 3).
+    if short == "tripwire_hook" || short == "cocoa" {
+        let (x, z) = match int("direction") {
+            0 => (0, 1),
+            1 => (-1, 0),
+            2 => (0, -1),
+            _ => (1, 0),
+        };
+        return Some(if short == "cocoa" { (x, 0, z) } else { (-x, 0, -z) });
+    }
+    if short.ends_with("_coral_wall_fan") {
+        return Some(match int("coral_direction") {
+            0 => (1, 0, 0),
+            1 => (-1, 0, 0),
+            2 => (0, 0, 1),
+            _ => (0, 0, -1),
+        });
+    }
     // Hanging from the block above (PNX BlockHangingRoots, BlockCaveVines, BlockSporeBlossom...).
     if matches!(short, "weeping_vines" | "hanging_roots" | "spore_blossom" | "pale_hanging_moss") || short.starts_with("cave_vines") {
         return Some((0, 1, 0));
@@ -116,7 +135,7 @@ fn attached_to(b: i32) -> Option<(i32, i32, i32)> {
             return Some((0, 1, 0));
         }
         if short.ends_with("hanging_sign") {
-            return None; // shortcut: wall-mounted hanging signs don't pop; needs their attached side.
+            return None; // on a wall they stay put, like vanilla
         }
         return Some((0, -1, 0));
     }
@@ -155,6 +174,53 @@ fn attached_to(b: i32) -> Option<(i32, i32, i32)> {
 /// Same, but for redstone. Levers and buttons strongly power this block.
 pub fn support_of(b: i32) -> Option<(i32, i32, i32)> {
     attached_to(b)
+}
+
+/// Which sides a vine, glow lichen or sculk vein holds on to: (state name, [(bit, offset)]).
+fn sides(b: i32) -> Option<(&'static str, &'static [(i32, (i32, i32, i32))])> {
+    match name(b) {
+        "minecraft:vine" => Some(("vine_direction_bits", &[(1, (0, 0, 1)), (2, (-1, 0, 0)), (4, (0, 0, -1)), (8, (1, 0, 0))])),
+        "minecraft:glow_lichen" | "minecraft:sculk_vein" => {
+            Some(("multi_face_direction_bits", &[(1, (0, -1, 0)), (2, (0, 1, 0)), (4, (0, 0, 1)), (8, (-1, 0, 0)), (16, (0, 0, -1)), (32, (1, 0, 0))]))
+        }
+        _ => None,
+    }
+}
+
+/// The state a vine, lichen or vein has when placed on the clicked `face` (0 down, 1 up, 2-5 N S
+/// W E). None if it can't go there.
+pub fn cling(b: i32, face: u8) -> Option<i32> {
+    let (key, sides) = sides(b)?;
+    let back = [(0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1), (1, 0, 0), (-1, 0, 0)][face.min(5) as usize];
+    sides.iter().find(|s| s.1 == back).map(|s| with(b, &[(key, State::Int(s.0))]))
+}
+
+/// Vines, lichen and veins around the removed block at `pos` let go of that side: (pos, what's
+/// left of them, AIR when nothing is). Vines also hang from the vine above.
+pub fn peeled(world: &World, pos: (i32, i32, i32)) -> Vec<Change> {
+    let mut out: Vec<Change> = Vec::new();
+    let mut todo: Vec<(i32, i32, i32)> = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].iter().map(|d| (pos.0 + d.0, pos.1 + d.1, pos.2 + d.2)).collect();
+    while let Some(q) = todo.pop() {
+        let now = |out: &Vec<Change>, p: (i32, i32, i32)| out.iter().rev().find(|c| c.0 == p).map_or_else(|| world.get(p.0, p.1, p.2), |c| c.1);
+        let b = now(&out, q);
+        let Some((key, sides)) = sides(b) else { continue };
+        let Some(State::Int(bits)) = state(b, key) else { continue };
+        let above = now(&out, (q.0, q.1 + 1, q.2));
+        let hung = match state(above, key) {
+            Some(State::Int(a)) if name(b) == "minecraft:vine" && name(above) == name(b) => *a,
+            _ => 0,
+        };
+        let kept: i32 = sides
+            .iter()
+            .filter(|(bit, d)| bits & bit != 0 && (hung & bit != 0 || crate::overworld::feature::blocks::is_solid(now(&out, (q.0 + d.0, q.1 + d.1, q.2 + d.2)))))
+            .map(|s| s.0)
+            .sum();
+        if kept != *bits {
+            out.push((q, if kept == 0 { AIR } else { with(b, &[(key, State::Int(kept))]) }));
+            todo.push((q.0, q.1 - 1, q.2));
+        }
+    }
+    out
 }
 
 /// Breaks everything that depended on the removed block, and whatever depended on those.
@@ -336,6 +402,35 @@ mod tests {
         w.set(8, -60, 8, block("stone"));
         w.set(9, -60, 8, torch);
         assert_eq!(unsupported(&w, (8, -60, 8)), vec![((9, -60, 8), torch)]);
+    }
+
+    #[test]
+    fn hooks_cocoa_fans_and_vines_let_go() {
+        let w = World::default();
+        let at = |n: &str, k: &str, v: i32| with(block(n), &[(k, State::Int(v))]);
+        // Each hangs on a stone's south side: what holds it is to the north.
+        for (i, b) in [at("tripwire_hook", "direction", 0), at("cocoa", "direction", 2), at("tube_coral_wall_fan", "coral_direction", 3)].into_iter().enumerate() {
+            let x = 40 + i as i32 * 4;
+            w.set(x, -40, 0, block("stone"));
+            w.set(x, -40, 1, b);
+            assert_eq!(unsupported(&w, (x, -40, 0)), vec![((x, -40, 1), b)], "{}", name(b));
+            assert!(unsupported(&w, (x, -40, 2)).is_empty());
+        }
+        // Three vines on a wall: only the top one touches stone, the others hang from it.
+        w.set(60, -40, 0, block("stone"));
+        let vine = cling(block("vine"), 3).unwrap();
+        for y in 0..3 {
+            w.set(60, -40 - y, 1, vine);
+        }
+        w.set(60, -40, 0, AIR);
+        assert_eq!(peeled(&w, (60, -40, 0)).iter().filter(|c| c.1 == AIR).count(), 3);
+        assert!(cling(block("vine"), 1).is_none(), "vines don't lie on the floor");
+        // Lichen on two sides keeps the one that's still there.
+        w.set(70, -40, 0, block("stone"));
+        w.set(70, -41, 1, block("stone"));
+        w.set(70, -40, 1, at("glow_lichen", "multi_face_direction_bits", 1 | 16));
+        w.set(70, -40, 0, AIR);
+        assert_eq!(peeled(&w, (70, -40, 0)), vec![((70, -40, 1), at("glow_lichen", "multi_face_direction_bits", 1))]);
     }
 
     #[test]

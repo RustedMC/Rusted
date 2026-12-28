@@ -1560,6 +1560,37 @@ impl Mobs {
     }
 
     /// The kind of mob `id`, if it exists.
+    /// Mobs within `r` blocks of `at`, nearest first, at most 200: (id, kind, position, health).
+    /// None if the mob list is busy (asked from inside a mob event).
+    pub fn survey(&self, at: (f32, f32, f32), r: f32) -> Option<Vec<(i64, Kind, (f32, f32, f32), f32)>> {
+        let mobs = self.mobs.try_lock_for(std::time::Duration::from_millis(50))?;
+        let mut out: Vec<_> = mobs.values().filter(|m| m.dying == 0 && dist2(m.pos, at) <= r * r).map(|m| (m.id, m.kind, m.pos, m.health)).collect();
+        drop(mobs);
+        out.sort_by(|a, b| dist2(a.2, at).total_cmp(&dist2(b.2, at)));
+        out.truncate(200);
+        Some(out)
+    }
+
+    /// Takes mob `id` out of the world without a death or drops.
+    pub fn vanish(&self, server: &Server, id: i64) -> bool {
+        let gone = self.mobs.lock().remove(&id).is_some();
+        if gone {
+            crate::stands::take_all(id);
+            crate::villagers::release(id);
+            broadcast(server, Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+        }
+        gone
+    }
+
+    /// Puts mob `id` at `to` (its next move shows it there).
+    pub fn put_at(&self, id: i64, to: (f32, f32, f32)) {
+        if let Some(m) = self.mobs.lock().get_mut(&id) {
+            m.pos = to;
+            m.path.clear();
+            m.vel = (0.0, 0.0, 0.0);
+        }
+    }
+
     pub fn pos_of(&self, id: i64) -> Option<(f32, f32, f32)> {
         self.mobs.lock().get(&id).map(|m| m.pos)
     }

@@ -543,7 +543,8 @@ impl World {
         if buf.len() < 12 || &buf[..4] != SAVE_MAGIC {
             return Err(bad("not a Rusted world file"));
         }
-        let int = |i: usize| i32::from_le_bytes(buf[i..i + 4].try_into().unwrap());
+        // Past the end reads 0; the length checks below then refuse the file.
+        let int = |i: usize| buf.get(i..i + 4).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         // v1 (flat only) has count at 8. v2 has generator at 8, seed 9..17, count at 17.
         let (world, start) = match int(4) as u32 {
             1 => (Self::default(), 8),

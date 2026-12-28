@@ -52,6 +52,9 @@ mod sys {
         pub fn title(to: i64, ptr: *const u8, len: usize);
         pub fn actionbar(to: i64, ptr: *const u8, len: usize);
         pub fn show_form(to: i64, form_id: i32, ptr: *const u8, len: usize);
+        pub fn show_menu(to: i64, menu: i32, tp: *const u8, tn: usize, ptr: *const u8, len: usize);
+        pub fn mob(id: i64, ptr: *const u8, len: usize, x: f32, y: f32, z: f32);
+        pub fn send_message(tp: *const u8, tn: usize, ptr: *const u8, len: usize);
         pub fn query(ptr: *const u8, len: usize) -> i32;
         pub fn answer(ptr: *mut u8);
     }
@@ -129,8 +132,44 @@ pub fn show_form(player: i64, form_id: i32, json: &str) {
     unsafe { sys::show_form(player, form_id, json.as_ptr(), json.len()) }
 }
 
+/// Opens a chest menu (27 slots) players can click but not take from. `items` is a JSON list:
+/// `[{"slot": 0, "item": "diamond", "count": 1, "name": "Buy", "lore": ["Costs 5"]}]`. Clicks
+/// come back as `menu_click` events with this `menu` id, `slot` and `item`. Opening another menu
+/// replaces it.
+pub fn show_menu(player: i64, menu: i32, title: &str, items: &str) {
+    unsafe { sys::show_menu(player, menu, title.as_ptr(), title.len(), items.as_ptr(), items.len()) }
+}
+
+/// Takes a mob out of the world, without drops. Ids come from `query("mobs x y z radius")` and
+/// mob events.
+pub fn remove_mob(id: i64) {
+    unsafe { sys::mob(id, "remove".as_ptr(), 6, 0.0, 0.0, 0.0) }
+}
+
+/// Moves a mob.
+pub fn teleport_mob(id: i64, x: f32, y: f32, z: f32) {
+    unsafe { sys::mob(id, "teleport".as_ptr(), 8, x, y, z) }
+}
+
+/// Hurts a mob (it can die and drop its items).
+pub fn damage_mob(id: i64, amount: f32) {
+    unsafe { sys::mob(id, "damage".as_ptr(), 6, amount, 0.0, 0.0) }
+}
+
+/// Heals a mob, up to its full health.
+pub fn heal_mob(id: i64, amount: f32) {
+    unsafe { sys::mob(id, "heal".as_ptr(), 4, amount, 0.0, 0.0) }
+}
+
+/// Sends another plugin a `plugin_message` event (`from`, `text`). `to` is its file name
+/// without `.wasm`; all Lua scripts are "lua", all JavaScript ones "js".
+pub fn send_message(to: &str, text: &str) {
+    unsafe { sys::send_message(to.as_ptr(), to.len(), text.as_ptr(), text.len()) }
+}
+
 /// Asks the server something: "block x y z" (its name), "player <name>" (JSON or ""),
-/// "players" (JSON list), "time", "get <key>", "set <key> <value>" (your plugin's saved data;
+/// "players" (JSON list), "mobs x y z radius" (JSON list of id, kind, pos, health), "time" (of
+/// day), "now" (seconds since 1970), "get <key>", "set <key> <value>" (your plugin's saved data;
 /// an empty value deletes the key).
 pub fn query(request: &str) -> String {
     let len = unsafe { sys::query(request.as_ptr(), request.len()) };
@@ -245,6 +284,11 @@ macro_rules! plugin {
         #[unsafe(no_mangle)]
         pub extern "C" fn rusted_alloc(len: i32) -> i32 {
             $crate::__export::alloc(len)
+        }
+        /// The plugin API this was built for; older servers refuse it instead of failing later.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn rusted_api() -> i32 {
+            2
         }
         #[unsafe(no_mangle)]
         pub extern "C" fn rusted_init() {

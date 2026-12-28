@@ -26,6 +26,11 @@ impl NameList {
         Self { path, names: Mutex::new(names) }
     }
 
+    /// Reads the file again.
+    pub fn reload(&self) {
+        *self.names.lock() = Self::load(self.path).names.into_inner();
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.names.lock().contains(&name.to_lowercase())
     }
@@ -404,7 +409,7 @@ pub const OP_ONLY: &[&str] = &[
     "setmaxplayers", "spreadplayers", "testforblocks", "tickingarea", "camera", "aimassist", "controlscheme", "ride", "dialogue",
     "kick", "op", "deop", "ban", "unban", "pardon", "ban-ip", "banip", "unban-ip", "pardon-ip", "banlist", "whitelist", "say", "weather", "difficulty", "gamemode", "gm",
     "tp", "teleport", "give", "summon", "effect", "enchant", "xp", "title", "titleraw", "tellraw", "playsound", "stopsound", "camerashake",
-    "transfer", "damage", "setblock", "fill", "clone", "testfor", "locate", "execute", "function", "mv", "multiverse", "testforblock", "toggledownfall", "daylock", "alwaysday", "scoreboard", "time", "gamerule", "kill", "clear", "spawnpoint", "setworldspawn", "stop", "status", "perf", "timings", "backup",
+    "transfer", "damage", "setblock", "fill", "clone", "testfor", "locate", "execute", "function", "mv", "multiverse", "testforblock", "toggledownfall", "daylock", "alwaysday", "scoreboard", "time", "gamerule", "kill", "clear", "spawnpoint", "setworldspawn", "stop", "status", "perf", "timings", "backup", "structure", "mute", "unmute", "mutelist", "reload",
 ];
 
 /// (name, description) for everything we advertise and show in /help.
@@ -429,7 +434,11 @@ pub const HELP: &[(&str, &str)] = &[
     ("spreadplayers", "Teleports players to random spots in an area"),
     ("testforblocks", "Checks whether two areas have the same blocks"),
     ("tickingarea", "Keeps chunks ticking with no players near"),
-    ("ban", "Bans a player"),
+    ("ban", "Bans a player, for good or for a while"),
+    ("mute", "Stops a player chatting, for good or for a while"),
+    ("unmute", "Lets a muted player chat again"),
+    ("mutelist", "Lists muted players"),
+    ("reload", "Reads server.properties and the ops, allowlist and ban lists again"),
     ("ban-ip", "Bans an IP address, or the address a player joined from"),
     ("locate", "Finds the nearest structure"),
     ("mv", "Makes and visits extra worlds: create, tp, list"),
@@ -440,6 +449,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("clear", "Clears items from your inventory"),
     ("perf", "Shows TPS, MSPT and RAM in a boss bar"),
     ("timings", "Shows how much time each plugin takes"),
+    ("structure", "Saves an area of blocks and puts copies of it elsewhere"),
     ("backup", "Backs up the world, or puts a backup back"),
     ("deop", "Revokes operator status"),
     ("difficulty", "Sets the difficulty level"),
@@ -845,13 +855,37 @@ pub fn run(server: &Server, sender: &str, args: &[&str]) -> Option<String> {
             }
             format!("De-opped: {who}")
         }
-        ["ban", who, why @ ..] => {
-            l.banned.set(who, true);
-            if let Some(t) = server.find_by_name(who) {
-                let message = if why.is_empty() { "You are banned from this server".to_string() } else { why.join(" ") };
-                let _ = server.events.send(Event::Kick { id: t, message, reason: Kick::Kicked });
+        // /ban <player> [30m|12h|7d...] [reason]: follows their XUID, ends by itself.
+        ["ban" | "mute", who, rest @ ..] => {
+            use crate::punish::Kind::{Ban, Mute};
+            let kind = if args[0] == "ban" { Ban } else { Mute };
+            let online = server.find_by_name(who).and_then(|id| server.get(id));
+            // The name as they spell it, and their XUID, if they're on.
+            let (name, xuid) = online.as_ref().map_or((who.to_string(), String::new()), |p| (p.name.clone(), p.xuid.clone()));
+            let (long, why) = crate::punish::add(kind, &name, &xuid, rest);
+            let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+            if let (Some(p), Some(message)) = (&online, crate::punish::active(kind, &name, &xuid)) {
+                match kind {
+                    Ban => {
+                        let _ = server.events.send(Event::Kick { id: p.id, message, reason: Kick::Kicked });
+                    }
+                    Mute => server.tell(p.id, &format!("§c{message}")),
+                }
             }
-            format!("Banned player {who}")
+            format!("{} {name} {long}{why}", if kind == Ban { "Banned" } else { "Muted" })
+        }
+        ["unmute", who] => {
+            if crate::punish::remove(crate::punish::Kind::Mute, who) { format!("Unmuted {who}") } else { format!("§c{who} is not muted") }
+        }
+        ["mutelist"] => format!("Muted players: {}", crate::punish::all(crate::punish::Kind::Mute).join(", ")),
+        ["reload"] => {
+            crate::config::reload();
+            for list in [&l.ops, &l.whitelist, &l.banned, &l.banned_ips] {
+                list.reload();
+            }
+            *l.whitelist_on.lock() = crate::config::get().white_list;
+            crate::punish::reload();
+            "Reloaded server.properties, ops, the allowlist, bans and mutes. The port, level, RCON, metrics and backup interval need a restart; /plugins reload does plugins.".into()
         }
         ["ban-ip" | "banip", target, why @ ..] => {
             // A player's name (online this run) or an address.
@@ -877,9 +911,11 @@ pub fn run(server: &Server, sender: &str, args: &[&str]) -> Option<String> {
         }
         ["banlist", "ips"] => format!("Banned IPs: {}", l.banned_ips.all().join(", ")),
         ["unban" | "pardon", who] => {
-            if l.banned.set(who, false) { format!("Unbanned player {who}") } else { format!("§c{who} is not banned") }
+            // Both lists: banned-players.txt is from before bans had an end and a reason.
+            let (old, new) = (l.banned.set(who, false), crate::punish::remove(crate::punish::Kind::Ban, who));
+            if old || new { format!("Unbanned player {who}") } else { format!("§c{who} is not banned") }
         }
-        ["banlist"] => format!("Banned players: {}", l.banned.all().join(", ")),
+        ["banlist"] => format!("Banned players: {}", crate::punish::all(crate::punish::Kind::Ban).into_iter().chain(l.banned.all()).collect::<Vec<_>>().join(", ")),
         ["mv" | "multiverse", rest @ ..] => crate::multiworld::command(server, sender, rest),
         ["locate", "structure", what] | ["locate", what] => {
             let names = crate::overworld::structures::names();
