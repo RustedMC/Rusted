@@ -112,6 +112,10 @@ pub fn with_spring_base<T>(base: i32, f: impl FnOnce() -> T) -> T {
     out
 }
 
+pub fn is_water(id: i32) -> bool {
+    read(id).is_some_and(|f| f.0 == Kind::Water)
+}
+
 /// Water or lava, flowing or still.
 pub fn is_fluid(id: i32) -> bool {
     read(id).is_some()

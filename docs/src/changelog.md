@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.6
+
+**Bring your own world**
+
+- Rusted opens worlds from Minecraft itself. Put the `.mcworld` file (or the world folder) in `worlds/`, set `level-name`, and start. See [Importing a Minecraft world](importing.md).
+- Comes along: every chunk of all three dimensions with its biomes and water, chests and what's in them, signs, item frames, beds, heads, mob spawners, animals and villagers, the seed and the spawn point. Old block names are translated.
+- New chunks are generated from the world's own seed.
+- Your original is only read, never changed.
+
+**Speed**
+
+- Worlds with many mobs run much faster: pressure plates looked under every mob in the world 20 times a second, now only under those near players.
+- The limit of 300 animals is counted around each player. Before, one full farm stopped animals from appearing anywhere else.
+
 ## 0.8.5
 
 **Mobs that behave like mobs**

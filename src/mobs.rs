@@ -656,7 +656,7 @@ struct PlayerShot {
 /// Mob AI ticks per second.
 const TPS: u32 = 10;
 /// Babies grow up in 20 minutes; parents can breed again after 5.
-const GROW: u32 = 20 * 60 * TPS;
+pub const GROW: u32 = 20 * 60 * TPS;
 const BREED_COOLDOWN: u32 = 5 * 60 * TPS;
 const LOVE: u32 = 30 * TPS;
 
@@ -700,7 +700,7 @@ fn animal_for(biome: Option<u16>, ground: i32, roll: u32) -> Option<Kind> {
     }
 }
 
-/// Most mobs alive at once (passive cap; vanilla's is per player area).
+/// Most mobs around one player before new chunks stop getting animals.
 const CAP: usize = 300;
 /// Mob gravity per 10 Hz tick (vanilla 0.08 per 20 Hz tick, twice).
 const GRAVITY: f32 = 0.16;
@@ -1347,8 +1347,10 @@ impl Mobs {
     }
 
     /// Feet positions of living mobs (for pressure plates).
-    pub fn feet(&self) -> Vec<(f32, f32, f32)> {
-        self.mobs.lock().values().filter(|m| m.dying == 0 && !matches!(m.kind, Kind::Boat | Kind::Minecart | Kind::ChestMinecart)).map(|m| m.pos).collect()
+    /// Where mobs near players stand; the others are paused.
+    pub fn feet(&self, server: &Server) -> Vec<(f32, f32, f32)> {
+        let players: Vec<(f32, f32)> = server.all().iter().map(|p| (p.pos.0, p.pos.2)).collect();
+        self.mobs.lock().values().filter(|m| m.dying == 0 && awake(&players, m.pos) && !matches!(m.kind, Kind::Boat | Kind::Minecart | Kind::ChestMinecart)).map(|m| m.pos).collect()
     }
 
     pub fn contains(&self, id: i64) -> bool {
@@ -1895,8 +1897,7 @@ impl Mobs {
             let Some(mut m) = self.mobs.lock().get(&id).cloned() else { continue };
             // Like vanilla's simulation distance: mobs nobody is near don't think or move (and
             // don't pathfind into chunks nobody needs). Tests run without players, so not there.
-            let near = players.iter().any(|p| (p.0 - m.pos.0).powi(2) + (p.1 - m.pos.2).powi(2) < SIMULATION * SIMULATION);
-            if !near && m.dying == 0 && !cfg!(test) {
+            if !awake(&players, m.pos) && m.dying == 0 {
                 // Still despawn like vanilla past 128 blocks.
                 if self.despawn(server, &m) {
                     self.mobs.lock().remove(&id);
@@ -4090,10 +4091,11 @@ impl Mobs {
                 }
             }
         }
-        if self.count() >= CAP {
-            return;
-        }
+        let mobs = self.snapshot();
         for p in server.all() {
+            if mobs.iter().filter(|m| awake(&[(p.pos.0, p.pos.2)], m.1)).count() >= CAP {
+                continue;
+            }
             let (pcx, pcz) = ((p.pos.0.floor() as i32) >> 4, (p.pos.2.floor() as i32) >> 4);
             for _ in 0..4 {
                 let (cx, cz) = (pcx + (self.rand() % 13) as i32 - 6, pcz + (self.rand() % 13) as i32 - 6);
@@ -4125,6 +4127,11 @@ impl Mobs {
 /// Blocks from the nearest player beyond which mobs pause (Bedrock's default simulation
 /// distance is 4 chunks; a bit more so mobs at the edge of view still move).
 const SIMULATION: f32 = 96.0;
+
+/// Whether a mob at `at` is close enough to a player to be running. Tests run without players.
+fn awake(players: &[(f32, f32)], at: (f32, f32, f32)) -> bool {
+    cfg!(test) || players.iter().any(|p| (p.0 - at.0).powi(2) + (p.1 - at.2).powi(2) < SIMULATION * SIMULATION)
+}
 /// PNX MeleeAttackExecutor: a hit every 30 game ticks.
 const MELEE_COOLDOWN: u32 = 3 * TPS / 2;
 /// PNX BowShootExecutor: 20 ticks drawing plus 30 cooling down.

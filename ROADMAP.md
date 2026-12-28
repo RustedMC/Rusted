@@ -9,7 +9,7 @@ where each part of the PowerNukkitX port stands.
 
 ✅ done · 🔨 in progress · ⏳ planned
 
-**Where we are:** 0.8.5. The world generator is seed-exact with PNX, survival mostly plays like
+**Where we are:** 0.8.6. The world generator is seed-exact with PNX, survival mostly plays like
 vanilla, and the plugin API is past PNX's (231 events, Rust, `.wasm`, Lua and JavaScript). What's
 left is mostly the last 10% of vanilla, hardening against bad clients, and proving it holds up
 under real load.
@@ -174,7 +174,8 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ⏳ Detect and repair corrupted chunks instead of crashing
 - ✅ **0.8.4** Player data, containers, signs, frames and stands all in one consistent save
 - ✅ **0.8.2** Backups with players included, restored with one command
-- ⏳ Import worlds from vanilla Bedrock (LevelDB) and from PNX
+- ✅ **0.8.6** Import worlds from vanilla Bedrock (LevelDB)
+- ⏳ Import players from vanilla worlds, and worlds from PNX
 - ⏳ Export worlds back to vanilla Bedrock
 
 ### Long-running stability

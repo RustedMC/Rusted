@@ -6,6 +6,7 @@
 
 - [Getting started](getting-started.md)
 - [Configuration](configuration.md)
+- [Importing a Minecraft world](importing.md)
 - [Hosting on a VPS](hosting.md)
 - [Commands](commands.md)
 

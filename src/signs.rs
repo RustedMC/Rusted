@@ -63,6 +63,12 @@ fn save(map: &HashMap<Pos, (String, String)>) {
     }
 }
 
+/// Signs from an imported world, before any are loaded.
+pub fn import(path: &std::path::Path, signs: &[(Pos, String, String)]) -> std::io::Result<()> {
+    let text: String = signs.iter().map(|(p, f, b)| format!("{} {} {}\t{}\t{}\n", p.0, p.1, p.2, escape(f), escape(b))).collect();
+    crate::saves::write_atomic(path, text)
+}
+
 /// A plugin writes a sign's front (the sign block must already be there, placed this tick or before).
 pub fn write(p: Pos, front: &str) -> Option<Protocol> {
     let front: String = front.chars().take(MAX_TEXT).collect();

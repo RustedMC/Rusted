@@ -115,6 +115,19 @@ impl Reader<'_> {
     }
 }
 
+/// One little-endian NBT compound with its (ignored) root name, as Bedrock saves them. Moves `data`
+/// past it; `None` at the end or on damaged data.
+pub fn compound(data: &mut &[u8]) -> Option<Vec<(String, Tag)>> {
+    let mut r = Reader(data);
+    if r.u8()? != 10 {
+        return None;
+    }
+    r.string()?;
+    let Tag::Compound(v) = r.tag(10, 0)? else { return None };
+    *data = r.0;
+    Some(v)
+}
+
 fn write_str(b: &mut Vec<u8>, s: &str) {
     b.extend((s.len() as u16).to_le_bytes());
     b.extend(s.as_bytes());
@@ -157,6 +170,14 @@ fn write(b: &mut Vec<u8>, t: &Tag) {
             v.iter().for_each(|x| b.extend(x.to_le_bytes()));
         }
     }
+}
+
+/// The opposite of `compound`.
+#[cfg(test)]
+pub fn root(v: Vec<(String, Tag)>) -> Vec<u8> {
+    let mut b = vec![10, 0, 0];
+    write(&mut b, &Tag::Compound(v));
+    b
 }
 
 #[derive(Debug, Default, PartialEq)]

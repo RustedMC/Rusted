@@ -94,7 +94,7 @@ fn game_tick(server: &players::Server, plates: &mut HashMap<(i32, i32, i32), Ins
     for p in server.all() {
         on.entry(block_of(p.pos.0, p.pos.1 - 1.62, p.pos.2)).or_default().0 += 1;
     }
-    for m in server.mobs.feet() {
+    for m in server.mobs.feet(server) {
         on.entry(block_of(m.0, m.1, m.2)).or_default().0 += 1;
     }
     for (pos, n) in server.entities.stacks() {

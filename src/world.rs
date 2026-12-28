@@ -94,13 +94,15 @@ impl Dims {
 #[derive(Clone)]
 pub struct World {
     changes: Arc<Mutex<HashMap<(i32, i32), HashMap<(i32, i32, i32), i32>>>>,
-    /// Waterlogged spots (Bedrock's second block layer holds a water source), per column,
+    /// Waterlogged spots that differ from the terrain (Bedrock's second block layer holds a water source), per column,
     /// local x, world y, local z.
     water: Arc<Mutex<HashMap<(i32, i32), std::collections::HashSet<(i32, i32, i32)>>>>,
     /// set on edit, cleared after a save
     dirty: Arc<std::sync::atomic::AtomicBool>,
     generator: Arc<Generator>,
     dims: Arc<Dims>,
+    /// Chunks of an imported vanilla world, which stand in for generated ones.
+    pub imported: Option<Arc<crate::import::Imported>>,
 }
 
 impl Default for World {
@@ -242,7 +244,24 @@ pub fn waterloggable(b: i32) -> bool {
 
 impl World {
     pub fn with_generator(generator: Generator) -> Self {
-        Self { changes: Arc::default(), water: Arc::default(), dirty: Arc::default(), generator: Arc::new(generator), dims: Arc::default() }
+        Self { changes: Arc::default(), water: Arc::default(), dirty: Arc::default(), generator: Arc::new(generator), dims: Arc::default(), imported: None }
+    }
+
+    /// Makes the next `save_if_dirty` write even if nothing changed.
+    pub fn touch(&self) {
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The imported chunk holding block (x, z) at stored height `y`, and that height in its dimension.
+    fn imported_at(&self, x: i32, y: i32, z: i32) -> Option<(Arc<crate::import::Column>, i32)> {
+        let i = self.imported.as_ref()?;
+        let dim = crate::dims::of(y);
+        Some((i.column(dim, x >> 4, z >> 4)?, y - crate::dims::base(dim)))
+    }
+
+    /// Whether the terrain itself has water in this block's second layer.
+    fn base_wet(&self, x: i32, y: i32, z: i32) -> bool {
+        self.imported_at(x, y, z).is_some_and(|(c, y)| c.wet(x & 15, y, z & 15))
     }
 
     /// No layers means a void world (with one bedrock block to stand on).
@@ -267,6 +286,9 @@ impl World {
 
     /// Only knows biomes for the vanilla generator.
     pub fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        if let Some((c, y)) = self.imported_at(x, y, z) {
+            return c.biome(x & 15, y, z & 15);
+        }
         let dim = crate::dims::of(y);
         if dim != crate::dims::OVERWORLD {
             let lo = crate::dims::range(dim).0;
@@ -280,13 +302,17 @@ impl World {
 
     /// Generated terrain only.
     pub fn is_snowy(&self, x: i32, z: i32) -> bool {
+        // Bedrock ids of the snowy overworld biomes
+        let snowy = |b: u16| matches!(b, 10..=13 | 26 | 30 | 31 | 46 | 47 | 140 | 158 | 182..=185);
+        if let Some((c, y)) = self.imported_at(x, 319, z) {
+            return c.biome(x & 15, y, z & 15).is_some_and(snowy);
+        }
         match &*self.generator {
             Generator::Normal { seed, cache } => {
                 cache.get(*seed, x >> 4, z >> 4).biome(x & 15, z & 15) == crate::terrain::Biome::Snowy
             }
             Generator::Vanilla { ow, cache, .. } => {
-                // Bedrock ids of the snowy overworld biomes
-                matches!(cache.get(ow, x >> 4, z >> 4).surface_biome(x & 15, z & 15), 10..=13 | 26 | 30 | 31 | 46 | 47 | 140 | 158 | 182..=185)
+                snowy(cache.get(ow, x >> 4, z >> 4).surface_biome(x & 15, z & 15))
             }
             _ => false,
         }
@@ -408,6 +434,7 @@ impl World {
     pub fn chunk_ready(&self, x: i32, z: i32) -> bool {
         let (cx, cz) = (x >> 4, z >> 4);
         match &*self.generator {
+            _ if self.imported_at(x, 0, z).is_some() => true,
             Generator::Vanilla { cache, .. } => {
                 cache.0.lock().contains_key(&(cx, cz)) || CHUNK_DIR.get().is_some_and(|d| d.join(format!("{cx}.{cz}.bin")).exists())
             }
@@ -417,13 +444,16 @@ impl World {
 
     fn generated_at(&self, x: i32, y: i32, z: i32) -> i32 {
         let b = self.raw_generated_at(x, y, z);
-        if !crate::connect::connects(b) {
-            return b;
+        if !crate::connect::connects(b) || self.imported_at(x, y, z).is_some() {
+            return b; // imported blocks are saved with their connections
         }
         crate::connect::shape(&|x, y, z| self.raw_generated_at(x, y, z), (x, y, z)).unwrap_or(b)
     }
 
     fn raw_generated_at(&self, x: i32, y: i32, z: i32) -> i32 {
+        if let Some((c, y)) = self.imported_at(x, y, z) {
+            return c.get(x & 15, y, z & 15);
+        }
         let dim = crate::dims::of(y);
         if dim != crate::dims::OVERWORLD {
             let (lo, hi) = crate::dims::range(dim);
@@ -578,6 +608,11 @@ impl World {
             }
             _ => return Err(bad("unsupported save version")),
         };
+        let mut world = world;
+        let imported = path.with_file_name(crate::import::FILE);
+        if imported.exists() {
+            world.imported = Some(Arc::new(crate::import::Imported::open(&imported)?));
+        }
         let count = int(start) as u32 as usize;
         let blocks_end = start + 4 + count * 16;
         let v4 = int(4) == 4;
@@ -593,9 +628,12 @@ impl World {
             if buf.len() != blocks_end + 4 + n * 12 {
                 return Err(bad("truncated or corrupt"));
             }
+            let mut water = world.water.lock();
+            water.clear(); // the list is complete, whatever setting the blocks drained
             for e in 0..n {
                 let o = blocks_end + 4 + e * 12;
-                world.set_water(int(o), int(o + 4), int(o + 8), true);
+                let (x, z) = (int(o), int(o + 8));
+                water.entry((x >> 4, z >> 4)).or_default().insert((x & 15, int(o + 4), z & 15));
             }
         }
         world.dirty.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -613,13 +651,15 @@ impl World {
 
     /// Whether this block holds water in its second layer.
     pub fn waterlogged(&self, x: i32, y: i32, z: i32) -> bool {
-        self.water.lock().get(&(x >> 4, z >> 4)).is_some_and(|c| c.contains(&(x & 15, y, z & 15)))
+        self.water.lock().get(&(x >> 4, z >> 4)).is_some_and(|c| c.contains(&(x & 15, y, z & 15))) != self.base_wet(x, y, z)
     }
 
     /// Fills or drains the water layer. Returns true if it changed.
     pub fn set_water(&self, x: i32, y: i32, z: i32, on: bool) -> bool {
+        // `water` holds the spots that differ from the terrain.
+        let differs = on != self.base_wet(x, y, z);
         let mut w = self.water.lock();
-        let changed = if on {
+        let changed = if differs {
             w.entry((x >> 4, z >> 4)).or_default().insert((x & 15, y, z & 15))
         } else {
             w.get_mut(&(x >> 4, z >> 4)).is_some_and(|c| c.remove(&(x & 15, y, z & 15)))
@@ -631,7 +671,18 @@ impl World {
     }
 
     fn water_in(&self, cx: i32, cz: i32) -> std::collections::HashSet<(i32, i32, i32)> {
-        self.water.lock().get(&(cx, cz)).cloned().unwrap_or_default()
+        let mut w = self.water.lock().get(&(cx, cz)).cloned().unwrap_or_default();
+        for dim in [crate::dims::OVERWORLD, crate::dims::NETHER, crate::dims::END] {
+            if let Some(c) = self.imported.as_ref().and_then(|i| i.column(dim, cx, cz)) {
+                for (x, y, z) in c.all_wet() {
+                    let p = (x, y + crate::dims::base(dim), z);
+                    if !w.remove(&p) {
+                        w.insert(p);
+                    }
+                }
+            }
+        }
+        w
     }
 
     pub fn get(&self, x: i32, y: i32, z: i32) -> i32 {
@@ -671,6 +722,10 @@ impl World {
         let local: HashMap<(i32, i32, i32), i32> = edits.into_iter().filter(|((_, y, _), _)| (lo..=hi).contains(y)).map(|((x, y, z), b)| ((x, y - lo, z), b)).collect();
         let water: std::collections::HashSet<(i32, i32, i32)> = self.water_in(cx, cz).into_iter().filter(|(_, y, _)| (lo..=hi).contains(y)).map(|(x, y, z)| (x, y - lo, z)).collect();
         let default_biome = if dim == crate::dims::NETHER { 8 } else { 9 };
+        if let Some(c) = self.imported.as_ref().and_then(|i| i.column(dim, cx, cz)) {
+            let biome = |x: i32, y: i32, z: i32| c.biome(x, y, z).map_or(default_biome, i32::from);
+            return encode_range(&local, &water, |x, y, z| c.get(x, y, z), biome, 0, ((hi - lo + 1) / 16) as usize);
+        }
         encode_range(
             &local,
             &water,
@@ -687,6 +742,9 @@ impl World {
     pub fn chunk_payload(&self, cx: i32, cz: i32) -> (Vec<u8>, u32) {
         let edits = self.changes.lock().get(&(cx, cz)).cloned().unwrap_or_default();
         let water = self.water_in(cx, cz);
+        if let Some(c) = self.imported.as_ref().and_then(|i| i.column(crate::dims::OVERWORLD, cx, cz)) {
+            return encode_column(&edits, &water, |x, y, z| c.get(x, y, z), |x, y, z| c.biome(x, y, z).map_or(PLAINS, i32::from));
+        }
         match &*self.generator {
             Generator::Flat { layers, chunk } => {
                 let flat = |_: i32, y: i32, _: i32| layer(layers, y);

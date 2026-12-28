@@ -47,6 +47,7 @@ mod overworld;
 mod fluids;
 mod growth;
 mod health;
+mod import;
 mod inventory;
 mod items;
 mod physics;
@@ -228,6 +229,11 @@ async fn main() {
             std::fs::rename("containers.dat", &containers_path).expect("failed to move containers.dat into worlds/");
         }
         println!("Moved world.dat into {}", level_dir.display());
+    }
+    blocks::init();
+    if let Err(e) = import::run(&level_dir).await {
+        println!("Could not import the vanilla world in {}: {e}. Nothing was changed.", level_dir.display());
+        std::process::exit(1);
     }
     let chunk_dir = level_dir.join("chunks");
     std::fs::create_dir_all(&chunk_dir).expect("failed to create the chunk folder");

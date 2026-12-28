@@ -16,7 +16,13 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<u64> {
         let e = e?;
         let target = to.join(e.file_name());
         if e.file_type()?.is_dir() {
+            // An imported vanilla world's original: never read again, and it can be huge.
+            if e.file_name() == "db" {
+                continue;
+            }
             bytes += copy_dir(&e.path(), &target)?;
+        } else if e.file_name() == crate::import::FILE && std::fs::hard_link(e.path(), &target).is_ok() {
+            // Never changes and can be huge, so backups share it.
         } else if e.path().extension().is_none_or(|x| x != "tmp" && x != "new") {
             bytes += std::fs::copy(e.path(), target)?;
         }
