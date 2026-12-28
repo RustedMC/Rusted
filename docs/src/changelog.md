@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.4
+
+**Nothing is lost or doubled when the server crashes, and no more walking through walls**
+
+**Saving**
+- Players, chests, blocks and mobs are saved in one step: after a crash or power cut the whole world is as it was at one moment. Before, a crash at the wrong time could leave an item both in a chest and on the player, or in neither.
+- A save that was cut off is finished, or ignored, at the next start.
+- Leaving with an item on the cursor or in a crafting grid no longer loses it.
+- Backups never copy a save that's halfway.
+
+**Anti-cheat**
+- Walking or dashing through walls is stopped and put back (`noclip` in the `on_cheat` event). Falling sand and pistons don't set it off.
+
+**Bad clients**
+- If one player's packet crashes something, only that player is disconnected, with everything saved. Before, they stayed behind as a ghost and lost what they did since the last save.
+- Packet reading is tested with random data for every packet id.
+
+**Downloads**
+- The ARM and Mac builds are added when they're ready and no longer hold up a release. The 0.8.3 download never came out because of that, so this is also the first one with everything in 0.8.3.
+
 ## 0.8.3
 
 **A big batch of leftovers: vanilla details, moderation, hosting and plugin tools**

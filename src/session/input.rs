@@ -56,7 +56,8 @@ impl Session {
         if on_something && blocks::entry(self.server.world.get(feet.0.floor() as i32, (feet.1 - 0.5).floor() as i32, feet.2.floor() as i32)).is_some_and(|e| e.name == "minecraft:slime" || e.name == "minecraft:bed") {
             self.movement.trust(6.0);
         }
-        let Some(check) = self.movement.check(last, pos, state, on_something) else { return true };
+        let wall = self.movement.wall(&self.server.world, (last.0, last.1 - 1.62, last.2), feet);
+        let Some(check) = wall.or_else(|| self.movement.check(last, pos, state, on_something)) else { return true };
         if !self.caught(check, &format!("{:.1} {:.1} {:.1} to {:.1} {:.1} {:.1}", last.0, last.1, last.2, pos.0, pos.1, pos.2)) {
             return true;
         }

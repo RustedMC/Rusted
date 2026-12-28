@@ -9,7 +9,7 @@ where each part of the PowerNukkitX port stands.
 
 ✅ done · 🔨 in progress · ⏳ planned
 
-**Where we are:** 0.8.3. The world generator is seed-exact with PNX, survival mostly plays like
+**Where we are:** 0.8.4. The world generator is seed-exact with PNX, survival mostly plays like
 vanilla, and the plugin API is past PNX's (231 events, Rust, `.wasm`, Lua and JavaScript). What's
 left is mostly the last 10% of vanilla, hardening against bad clients, and proving it holds up
 under real load.
@@ -130,9 +130,10 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 ### Anti-cheat (server-authoritative)
 - ✅ **0.8.0** Crafting checked against the recipe grid
 - ✅ **0.8.2** Items from nowhere: creative menu, crafting, every table, placing
-- ⏳ Duping across a crash (player and chest saves in one step)
+- ✅ **0.8.4** Duping across a crash (player and chest saves in one step)
 - ✅ **0.8.2** Movement checked: speed, flying, teleporting
-- ⏳ No-clip, step height and phasing through blocks; tighter speed limits
+- ✅ **0.8.4** No-clip and phasing through blocks
+- ⏳ Step height; tighter speed limits
 - ✅ **0.8.2** Reach for hits, clicks and block breaking
 - ✅ **0.8.3** Line of sight for hits
 - ⏳ Line of sight for block breaking
@@ -150,7 +151,7 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ✅ **0.8.2** Login floods and stalled logins
 - ⏳ Oversized packets, and floods below the login (RakNet)
 - ✅ **0.8.3** World, chest, mob, item and player loaders tested with damaged files
-- ⏳ Fuzz testing of the packet decoders
+- ✅ **0.8.4** Fuzz testing of the packet decoders; a crash in one session stays there
 - ✅ A cap on the render distance a client can ask for (`view-distance`)
 
 ### Accounts and moderation
@@ -168,7 +169,7 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 - ✅ **0.8.2** Crash-safe saves everywhere: write to a temp file, then swap
 - ⏳ A checked world format with a version number and upgrades between versions
 - ⏳ Detect and repair corrupted chunks instead of crashing
-- ⏳ Player data, containers, signs, frames and stands all in one consistent save
+- ✅ **0.8.4** Player data, containers, signs, frames and stands all in one consistent save
 - ✅ **0.8.2** Backups with players included, restored with one command
 - ⏳ Import worlds from vanilla Bedrock (LevelDB) and from PNX
 - ⏳ Export worlds back to vanilla Bedrock

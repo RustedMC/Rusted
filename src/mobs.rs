@@ -4183,9 +4183,7 @@ impl Mobs {
                 let _ = writeln!(out, "{tag} {x} {z}");
             }
         }
-        let tmp = path.with_extension("tmp");
-        crate::saves::write_synced(&tmp, out.as_bytes())?;
-        std::fs::rename(&tmp, path)
+        crate::saves::write_atomic(path, out)
     }
 
     /// Loads the save file. Pets track owners by name since entity ids change per session.

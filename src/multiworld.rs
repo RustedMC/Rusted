@@ -146,12 +146,8 @@ pub fn swap_inventory(name: &str, inv: &mut crate::inventory::Inventory, from: u
         return false;
     }
     let path = |g: u8| crate::saves::player_path(name).with_extension(format!("inv{g}"));
-    // Not saved: keep carrying it, rather than losing it.
-    if let Err(e) = std::fs::create_dir_all("players").and_then(|()| crate::saves::write_atomic(path(a), inv.to_bytes())) {
-        println!("{name}: failed to save the inventory for another world: {e}");
-        return false;
-    }
-    *inv = std::fs::read(path(b)).ok().and_then(|bytes| crate::inventory::Inventory::from_bytes(&bytes)).unwrap_or_default();
+    crate::saves::stage(path(a), inv.to_bytes());
+    *inv = crate::saves::read_player(&path(b)).and_then(|bytes| crate::inventory::Inventory::from_bytes(&bytes)).unwrap_or_default();
     true
 }
 
@@ -215,9 +211,6 @@ mod tests {
         assert!(!super::swap_inventory(name, &mut inv, 0, crate::dims::NETHER), "overworld and nether share");
         assert!(super::swap_inventory(name, &mut inv, crate::dims::FIRST_EXTRA, 0));
         assert_eq!(inv.held(0).map(|s| s.count), Some(5), "the main inventory came back");
-        for g in [0, crate::dims::FIRST_EXTRA] {
-            let _ = std::fs::remove_file(crate::saves::player_path(name).with_extension(format!("inv{g}")));
-        }
     }
 
     #[test]

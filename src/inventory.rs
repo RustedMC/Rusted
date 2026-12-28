@@ -81,6 +81,7 @@ pub const ARMOR: usize = 36;
 pub const OFFHAND: usize = 40;
 pub const SLOTS: usize = 41;
 
+#[derive(Clone)]
 pub struct Inventory {
     pub slots: Vec<Option<Stack>>,
     pub cursor: Option<Stack>,

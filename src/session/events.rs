@@ -273,10 +273,8 @@ impl Session {
             Ok(Event::Tell { to, message }) if to == self.id => vec![chat_packet(String::new(), message)],
             Ok(Event::Relay { from, packet }) if from != self.id => vec![*packet],
             Ok(Event::SaveAll) => {
-                if let Some(me) = self.server.get(self.id) {
-                    save_player(&self.name, me.pos, &self.inv);
-                    save_state(&self.name, &self.hp, &self.food, self.air, self.burning, self.selected_slot, &self.effects);
-                }
+                self.stage();
+                saves::STAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return GO;
             }
             Ok(Event::Damage { to, damage, knock }) if to == self.id => {

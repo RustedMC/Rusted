@@ -80,6 +80,12 @@ pub fn supported(w: &World, feet: Pos) -> bool {
     })
 }
 
+/// The middle of a player standing at `p` (feet) is in a full block. Low enough that it still fits
+/// inside someone crawling or swimming under a ceiling.
+fn in_block(w: &World, p: Pos) -> bool {
+    crate::overworld::feature::blocks::is_full(w.get(p.0.floor() as i32, (p.1 + 0.5).floor() as i32, p.2.floor() as i32))
+}
+
 /// What a player is doing that changes how fast they may move.
 #[derive(Clone, Copy, Default)]
 pub struct State {
@@ -103,11 +109,15 @@ pub struct Movement {
     dist: f32,
     glided: bool,
     hover: u32,
+    /// Walked into a block from the side and still in it.
+    inside: bool,
+    /// Ticks moving inside blocks lately, and when the last was.
+    walls: (u32, Instant),
 }
 
 impl Default for Movement {
     fn default() -> Self {
-        Movement { grace: Instant::now() + Duration::from_secs(5), ground: None, ticks: 0, dist: 0.0, glided: false, hover: 0 }
+        Movement { grace: Instant::now() + Duration::from_secs(5), ground: None, ticks: 0, dist: 0.0, glided: false, hover: 0, inside: false, walls: (0, Instant::now()) }
     }
 }
 
@@ -121,9 +131,37 @@ impl Movement {
         (self.ticks, self.dist, self.glided, self.hover) = (0, 0.0, false, 0);
     }
 
+    /// Catches walking into full blocks, or straight past them. `from` and `to` are feet
+    /// positions. Being inside one isn't enough, since sand falls on people and pistons push blocks
+    /// into them: they have to come in from the side. A tick or two may be a block the client
+    /// doesn't know about yet; the third within a few seconds isn't.
+    pub fn wall(&mut self, w: &World, from: Pos, to: Pos) -> Option<&'static str> {
+        if Instant::now() < self.grace {
+            self.inside = false;
+            return None;
+        }
+        let (dx, dy, dz) = (to.0 - from.0, to.1 - from.1, to.2 - from.2);
+        // At speed: at least 0.9 blocks of the way inside. Cutting a corner stays under that.
+        let n = ((dx * dx + dz * dz).sqrt() * 10.0) as i32;
+        let past = n > 9 && (1..n).filter(|i| { let t = *i as f32 / n as f32; in_block(w, (from.0 + dx * t, from.1 + dy * t, from.2 + dz * t)) }).count() >= 9;
+        let entered = (from.0.floor(), from.2.floor()) != (to.0.floor(), to.2.floor());
+        self.inside = in_block(w, to) && (self.inside || entered);
+        if !past && !(self.inside && (dx, dz) != (0.0, 0.0)) {
+            return None;
+        }
+        if self.walls.1.elapsed() > Duration::from_secs(4) {
+            self.walls.0 = 0;
+        }
+        self.walls = (self.walls.0 + if past { 3 } else { 1 }, Instant::now());
+        (self.walls.0 >= 3).then(|| {
+            (self.walls.0, self.inside) = (2, false); // the next one counts right away
+            "noclip"
+        })
+    }
+
     /// One input from `from` to `to` (eye positions). Some(what's wrong) when it can't be real.
     pub fn check(&mut self, from: Pos, to: Pos, s: State, on_something: bool) -> Option<&'static str> {
-        if on_something {
+        if on_something && !self.inside {
             self.ground = Some(to);
         }
         if Instant::now() < self.grace {
@@ -252,6 +290,37 @@ mod tests {
         w.set(5000, 101, 2, crate::world::AIR);
         w.set(5000, 100, 2, crate::world::AIR);
         assert!(sees(&w, eye, pig, 0.9), "through a hole in it");
+    }
+
+    #[test]
+    fn walking_through_walls() {
+        crate::blocks::init();
+        let w = World::default();
+        let stone = crate::blocks::any_state("minecraft:stone").unwrap();
+        for x in 0..3 {
+            for y in 100..103 {
+                w.set(6000 + x, y, 5, stone);
+            }
+        }
+        let go = |from: Pos, step: (f32, f32), ticks: u32| {
+            let (mut m, mut p) = (ready(), from);
+            (0..ticks).find_map(|_| {
+                let to = (p.0 + step.0, p.1, p.2 + step.1);
+                let r = m.wall(&w, p, to);
+                p = to;
+                r.map(|_| p.2)
+            })
+        };
+        let at = |z: f32| (6001.5, 100.0, z);
+        assert_eq!(go(at(4.0), (0.05, 0.0), 40), None, "along the wall");
+        assert!(go(at(4.1), (0.0, 0.2), 20).is_some_and(|z| z < 5.7), "one block of wall is enough");
+        assert!(go(at(4.1), (0.0, 0.28), 20).is_some_and(|z| z < 6.0), "sprinting");
+        assert!(go(at(4.5), (0.0, 2.0), 1).is_some(), "past it in one go");
+        assert_eq!(go(at(5.2), (0.0, 0.1), 7), None, "already inside, like under fallen sand");
+        assert_eq!(go((6002.7, 100.0, 4.7), (0.2, 0.2), 10), None, "round the corner");
+        w.set(6001, 100, 5, crate::world::AIR);
+        w.set(6001, 101, 5, crate::world::AIR);
+        assert_eq!(go(at(4.1), (0.0, 0.2), 20), None, "through a doorway");
     }
 
     #[test]

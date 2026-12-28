@@ -208,6 +208,11 @@ async fn main() {
     println!("Rusted listening on {addr} (RakNet UDP + NetherNet TCP)");
     // Each level lives in worlds/<level-name>/. A world from before levels (./world.dat) moves in.
     let level_dir = std::path::Path::new("worlds").join(&cfg.level_name);
+    // A save the last run was in the middle of.
+    if let Err(e) = saves::finish(&level_dir.join("save.commit")) {
+        println!("Could not finish the last save: {e}. Close whatever is using the world's files and start again.");
+        std::process::exit(1);
+    }
     match backup::restore_pending(&level_dir, std::path::Path::new("players"), std::path::Path::new("backups")) {
         Ok(None) => {}
         Ok(Some(name)) => println!("Restored backup {name}. What it replaced is in backups/, named before-restore."),
@@ -434,42 +439,18 @@ async fn main() {
         });
     }
 
-    // Autosave every 10s when something changed, and once more on Ctrl+C.
+    // Autosave every 10 s, and once more when stopping.
     {
-        let (world, path, events) = (server.world.clone(), world_path.clone(), server.events.clone());
-        let (chests, chests_path) = (server.containers.clone(), containers_path.clone());
-        let (mobs, mobs_file, srv) = (server.mobs.clone(), mobs_path.clone(), server.clone());
+        let (srv, level) = (server.clone(), level_dir.clone());
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
             loop {
                 tick.tick().await;
                 perf::beat("autosave");
-                match perf::time("world save", || world.save_if_dirty(&path)) {
-                    Ok(true) => srv.plugins.world_save(&srv),
-                    Ok(false) => {}
-                    Err(e) => println!("autosave failed: {e}"),
-                }
-                if let Err(e) = useblock::save_if_dirty(&chests_path.with_file_name("notes.txt")) {
-                    println!("note block and jukebox save failed: {e}");
-                }
-                if let Err(e) = beds::save_if_dirty(&chests_path.with_file_name("beds.dat")) {
-                    println!("bed save failed: {e}");
-                }
-                if let Err(e) = frames::save_if_dirty(&chests_path.with_file_name("frames.dat")) {
-                    println!("item frame save failed: {e}");
-                }
-                if let Err(e) = chests.save_if_dirty(&chests_path) {
-                    println!("container autosave failed: {e}");
-                }
-                if let Err(e) = mobs.save(&mobs_file, &owner_keys(&srv)) {
-                    println!("mob autosave failed: {e}");
-                }
-                let _ = events.send(players::Event::SaveAll);
+                saves::everyone(srv.clone(), level.clone()).await;
             }
         });
-        let (world, path, events) = (server.world.clone(), world_path.clone(), server.events.clone());
-        let (chests, chests_path) = (server.containers.clone(), containers_path.clone());
-        let (mobs, mobs_file, srv) = (server.mobs.clone(), mobs_path.clone(), server.clone());
+        let (srv, level) = (server.clone(), level_dir.clone());
         tokio::spawn(async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
@@ -477,34 +458,12 @@ async fn main() {
                 _ = STOP.notified() => {}
             }
             srv.plugins.server_stop(&srv);
-            {
-                // Everyone saves on the way out (sessions save when kicked).
-                let _ = events.send(players::Event::Kick { id: 0, message: "Server closed".into(), reason: players::Kick::Shutdown });
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                if let Err(e) = useblock::save_if_dirty(&chests_path.with_file_name("notes.txt")) {
-                    println!("note block and jukebox save failed: {e}");
-                }
-                if let Err(e) = beds::save_if_dirty(&chests_path.with_file_name("beds.dat")) {
-                    println!("bed save failed: {e}");
-                }
-                if let Err(e) = frames::save_if_dirty(&chests_path.with_file_name("frames.dat")) {
-                    println!("item frame save failed: {e}");
-                }
-                if let Err(e) = chests.save_if_dirty(&chests_path) {
-                    println!("final container save failed: {e}");
-                }
-                if let Err(e) = mobs.save(&mobs_file, &owner_keys(&srv)) {
-                    println!("final mob save failed: {e}");
-                }
-                match world.save_if_dirty(&path) {
-                    Ok(_) => {
-                        srv.plugins.world_save(&srv);
-                        println!("world saved, shutting down");
-                    }
-                    Err(e) => println!("final save failed: {e}"),
-                }
-                std::process::exit(0);
-            }
+            // Everyone saves on the way out (sessions save when kicked).
+            let _ = srv.events.send(players::Event::Kick { id: 0, message: "Server closed".into(), reason: players::Kick::Shutdown });
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let _ = tokio::task::spawn_blocking(move || saves::save_all(&srv, &level)).await;
+            println!("world saved, shutting down");
+            std::process::exit(0);
         });
     }
     rcon::start(server.clone());
@@ -561,7 +520,14 @@ async fn main() {
     let mut shown = -1;
     loop {
         let conn = tokio::select! {
-            c = listener.accept() => c.unwrap(),
+            c = listener.accept() => match c {
+                Ok(c) => c,
+                Err(e) => {
+                    println!("A connection failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
             _ = motd_tick.tick() => {
                 // Keep the server list's online count current.
                 let n = server.all().len() as i32;
@@ -626,6 +592,25 @@ async fn play(
     mode: GameType,
 ) {
     let Some(mut s) = Session::join(conn, chunks, me, server, inv, mode).await else { return };
+    // A crash while handling one player's packet disconnects that player, saved, and nobody else.
+    if guarded(run(&mut s)).await.is_none() {
+        println!("{}: disconnected after a crash (see crash-reports/)", s.name);
+        let _ = s.conn.send(&[disconnect_packet(players::Kick::Kicked, "Something went wrong on the server")]).await;
+    }
+    s.leave();
+}
+
+/// Runs `f`, or None if it panicked.
+async fn guarded<F: Future>(f: F) -> Option<F::Output> {
+    let mut f = std::pin::pin!(f);
+    std::future::poll_fn(|cx| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.as_mut().poll(cx))) {
+        Ok(p) => p.map(Some),
+        Err(_) => std::task::Poll::Ready(None),
+    })
+    .await
+}
+
+async fn run(s: &mut Session) {
     loop {
         let flow = tokio::select! {
             batch = s.conn.recv() => match batch {
@@ -657,7 +642,6 @@ async fn play(
             break;
         }
     }
-    s.leave();
 }
 
 fn survival_like(mode: &GameType) -> bool {
@@ -673,6 +657,18 @@ fn game_rule_on(server: &players::Server, rule: &str, default: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_crash_stays_in_its_session() {
+        assert_eq!(guarded(async { 5 }).await, Some(5));
+        let crash = guarded(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            if std::env::args().count() > 0 {
+                panic!("on purpose, for the test");
+            }
+        });
+        assert_eq!(crash.await, None);
+    }
 
     #[test]
     fn command_coords_and_rawtext() {

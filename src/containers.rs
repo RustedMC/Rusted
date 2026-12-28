@@ -537,11 +537,8 @@ impl Containers {
                 b.extend(encode_slots(slots));
             }
         }
-        let tmp = path.with_extension("tmp");
-        let state = path.with_extension("state");
-        let result = crate::saves::write_synced(&tmp, &b)
-            .and_then(|()| std::fs::rename(&tmp, path))
-            .and_then(|()| crate::saves::write_atomic(&state, self.state_text()));
+        let result = crate::saves::write_atomic(path, &b)
+            .and_then(|()| crate::saves::write_atomic(path.with_extension("state"), self.state_text()));
         if result.is_err() {
             self.dirty.store(true, Ordering::Relaxed);
         }

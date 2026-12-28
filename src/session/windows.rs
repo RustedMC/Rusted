@@ -363,7 +363,11 @@ impl Session {
         if let (Some(pos), Some(slots)) = (self.open_container, self.inv.open.clone())
             && self.open_kind.as_ref().is_some_and(|k| !containers::ui_only(k.0))
         {
-            store_open(&self.server, pos, slots, self.open_pair);
+            {
+                let _together = saves::MOVING.lock();
+                store_open(&self.server, pos, slots, self.open_pair);
+                self.stage();
+            }
             let _ = self.server.events.send(Event::Container { pos, by: self.id });
         }
         if std::mem::take(&mut self.table_changed) {

@@ -275,7 +275,7 @@ Each event is JSON. `e.kind()` tells you which one; player events have `player` 
 | `plugin_enable` | `name` |  |
 | `menu_click` | `player`, `menu`, `slot`, `item` |  |
 | `plugin_message` | `from`, `text` |  |
-| `cheat` | `player`, `check` (reach, wall, break speed, eating, speed, fly, teleport), `detail` | yes (lets it pass) |
+| `cheat` | `player`, `check` (reach, wall, break speed, eating, speed, fly, noclip, teleport), `detail` | yes (lets it pass) |
 | `book_edit` | `page`, `text` | cancellable |
 | `book_sign` | `title` | cancellable |
 | `frame_place` | `pos`, `item` | cancellable |

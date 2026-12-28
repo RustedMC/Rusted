@@ -174,7 +174,7 @@ pub(crate) async fn handle_login(unknown_conn: Connection<Unknown>, server: play
     }
     let (saved_pos, saved_inv) = load_player(&display_name, commands::spawn_of(&display_name, &server));
     // The player's last game mode (players/<name>.mode), else the server default.
-    let saved_mode = std::fs::read_to_string(player_path(&display_name).with_extension("mode")).ok();
+    let saved_mode = saves::player_text(&display_name, "mode");
     let start_mode = saved_mode.as_deref().and_then(|m| game_type_from(m.trim())).or_else(|| game_type_from(&config::get().gamemode)).unwrap_or(GameType::Survival);
 
     // Resource packs (packs::all): offer them, send whatever the client asks for in chunks,

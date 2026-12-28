@@ -17,7 +17,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<u64> {
         let target = to.join(e.file_name());
         if e.file_type()?.is_dir() {
             bytes += copy_dir(&e.path(), &target)?;
-        } else if e.path().extension().is_none_or(|x| x != "tmp") {
+        } else if e.path().extension().is_none_or(|x| x != "tmp" && x != "new") {
             bytes += std::fs::copy(e.path(), target)?;
         }
     }
@@ -51,9 +51,12 @@ pub fn run(level_dir: &Path, players: &Path, root: &Path, keep: usize) -> std::i
     let dest = root.join(format!("{}-{}", level_name(level_dir), now()));
     // Built under another name, so a backup cut short never looks like a good one.
     let part = dest.with_extension("part");
-    copy_dir(level_dir, &part)?;
-    if players.is_dir() {
-        copy_dir(players, &part.join(PLAYERS))?;
+    {
+        let _still = crate::saves::SAVING.lock();
+        copy_dir(level_dir, &part)?;
+        if players.is_dir() {
+            copy_dir(players, &part.join(PLAYERS))?;
+        }
     }
     std::fs::rename(&part, &dest)?;
     let mut all = list(level_dir, root);

@@ -519,8 +519,7 @@ impl World {
                 }
             }
         }
-        let tmp = path.with_extension("tmp");
-        let result = crate::saves::write_synced(&tmp, &buf).and_then(|()| std::fs::rename(&tmp, path));
+        let result = crate::saves::write_atomic(path, &buf);
         if result.is_err() {
             self.dirty.store(true, std::sync::atomic::Ordering::Relaxed); // retry next time
         }

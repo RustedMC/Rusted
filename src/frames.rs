@@ -95,8 +95,7 @@ pub fn save_if_dirty(path: &std::path::Path) -> std::io::Result<()> {
     for (p, (item, rot)) in with(|m| m.clone()) {
         out += &format!("{} {} {} {rot} {}\n", p.0, p.1, p.2, hex(&crate::inventory::encode_slots(&[Some(item)])));
     }
-    let tmp = path.with_extension("tmp");
-    let r = crate::saves::write_synced(&tmp, out.as_bytes()).and_then(|()| std::fs::rename(&tmp, path));
+    let r = crate::saves::write_atomic(path, out);
     if r.is_err() {
         DIRTY.store(true, Ordering::Relaxed);
     }

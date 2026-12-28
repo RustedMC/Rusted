@@ -226,7 +226,7 @@ impl Session {
         if !joined.is_empty() {
             let _ = server.events.send(Event::Chat { from: String::new(), message: joined });
         }
-        let xp = xp::Xp::from_text(&std::fs::read_to_string(player_path(&name).with_extension("xp")).unwrap_or_default());
+        let xp = xp::Xp::from_text(&saves::player_text(&name, "xp").unwrap_or_default());
         let _ = conn.send(&[xp.packet(id)]).await;
         Some(Session {
             conn,
@@ -480,16 +480,38 @@ impl Session {
         GO
     }
 
+    /// Has this player written with the next save.
+    pub(super) fn stage(&self) {
+        if let Some(me) = self.server.get(self.id) {
+            // What's on the cursor or in a crafting grid is saved as if it were put back.
+            let mut inv = self.inv.clone();
+            inv.return_cursor();
+            inv.return_craft();
+            save_player(&self.name, me.pos, &inv);
+            save_state(&self.name, &self.hp, &self.food, self.air, self.burning, self.selected_slot, &self.effects);
+        }
+    }
+
     /// Saves and tells everyone we left.
     pub fn leave(mut self) {
         self.server.mobs.dismount(&self.server, self.id);
         let name = &self.name;
-        if let (Some(pos), Some(slots)) = (self.open_container.take(), self.inv.open.take()) {
-            close_open(&self.server, pos, slots, self.open_pair.take());
+        {
+            let _together = saves::MOVING.lock();
+            if let (Some(pos), Some(slots)) = (self.open_container.take(), self.inv.open.take()) {
+                close_open(&self.server, pos, slots, self.open_pair.take());
+            }
+            // Left with something on the cursor or in a crafting grid.
+            self.inv.return_cursor();
+            let spilled = self.inv.return_craft();
+            if let Some(me) = self.server.get(self.id) {
+                for s in spilled {
+                    self.server.entities.drop_item(&self.server, s.item, s.count, me.pos);
+                }
+            }
+            self.stage();
         }
         if let Some(me) = self.server.get(self.id) {
-            save_player(&self.name, me.pos, &self.inv);
-            save_state(&self.name, &self.hp, &self.food, self.air, self.burning, self.selected_slot, &self.effects);
             self.server.plugins.leave(&self.server, &me);
             ui::left(self.id);
         }
