@@ -289,6 +289,9 @@ impl std::hash::Hasher for Fx {
     fn write_i64(&mut self, v: i64) {
         self.write_u64(v as u64);
     }
+    fn write_i32(&mut self, v: i32) {
+        self.write_u64(v as u64);
+    }
 }
 pub type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
 

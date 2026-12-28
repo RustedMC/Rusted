@@ -4,7 +4,7 @@
 
 mod aquifer;
 pub mod biome;
-mod density;
+pub(crate) mod density;
 pub mod feature;
 pub mod structures;
 mod noise;
@@ -257,7 +257,7 @@ pub struct Overworld {
     router: Router,
     clay_bands: [i32; 192],
     /// Undecorated terrain, shared by neighbouring chunks' decoration.
-    terrain: parking_lot::Mutex<HashMap<(i32, i32), std::sync::Arc<Chunk>>>,
+    terrain: parking_lot::Mutex<density::FxMap<(i32, i32), std::sync::Arc<Chunk>>>,
     terrain_busy: crate::world::Inflight<(i32, i32)>,
     /// Built structures, shared by every chunk they reach.
     structures: structures::Cache,

@@ -674,7 +674,7 @@ pub struct Mobs {
     rolled: Mutex<HashSet<(i32, i32)>>,
     /// End chunks whose end city shulkers already spawned.
     end_rolled: Mutex<HashSet<(i32, i32)>>,
-    rng: Mutex<u64>,
+    rng: std::sync::atomic::AtomicU64,
 }
 
 /// Which animal herd a chunk gets, by biome (vanilla spawn lists, trimmed to the main ones).
@@ -1035,14 +1035,11 @@ impl Mobs {
     }
 
     fn rand(&self) -> u32 {
-        let mut s = self.rng.lock();
-        if *s == 0 {
-            *s = 0x2545_F491_4F6C_DD1D ^ std::process::id() as u64;
-        }
-        *s ^= *s << 13;
-        *s ^= *s >> 7;
-        *s ^= *s << 17;
-        (*s >> 16) as u32
+        // SplitMix64: one shared counter, so mobs on several cores don't wait for each other.
+        let mut z = self.rng.fetch_add(0x9E37_79B9_7F4A_7C15, std::sync::atomic::Ordering::Relaxed) ^ (std::process::id() as u64) << 32;
+        z = (z ^ z >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ z >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z >> 32) as u32
     }
 
     fn randf(&self) -> f32 {
@@ -1890,286 +1887,321 @@ impl Mobs {
         self.tick_spawners(server);
         self.tick_detectors(server);
         let mut out = Vec::new();
-        let ids: Vec<i64> = self.mobs.lock().keys().copied().collect();
+        let mobs: Vec<(i64, (f32, f32, f32))> = self.mobs.lock().values().map(|m| (m.id, m.pos)).collect();
         let players: Vec<(f32, f32)> = server.all().iter().map(|p| (p.pos.0, p.pos.2)).collect();
         let crowd = self.crowd(server);
-        for id in ids {
-            let Some(mut m) = self.mobs.lock().get(&id).cloned() else { continue };
-            // Like vanilla's simulation distance: mobs nobody is near don't think or move (and
-            // don't pathfind into chunks nobody needs). Tests run without players, so not there.
-            if !awake(&players, m.pos) && m.dying == 0 {
-                // Still despawn like vanilla past 128 blocks.
-                if self.despawn(server, &m) {
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                }
-                continue;
+        // Mobs nobody is near only get their despawn check.
+        let (near, far): (Vec<_>, Vec<_>) = mobs.into_iter().partition(|m| awake(&players, m.1));
+        for (id, _) in far {
+            self.tick_one(server, id, &players, &crowd, &mut out);
+        }
+        out.extend(self.tick_groups(server, groups(&near), &players, &crowd));
+        self.tick_arrows(server, &mut out);
+        self.tick_thrown(server, &mut out);
+        for p in out {
+            broadcast(server, p);
+        }
+    }
+
+    /// Runs each group on one core, several at a time.
+    fn tick_groups(&self, server: &Server, groups: Vec<Vec<i64>>, players: &[(f32, f32)], crowd: &Crowd) -> Vec<Protocol> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let work = || {
+            let mut out = Vec::new();
+            while let Some(g) = groups.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                g.iter().for_each(|&id| self.tick_one(server, id, players, crowd, &mut out));
             }
-            // Animals too (Bedrock despawns natural passive mobs), not just hostiles.
-            if m.dying == 0 && !m.kind.hostile() && !m.kind.aquatic() && !m.kind.flies() && !cfg!(test) && self.despawn(server, &m) {
+            out
+        };
+        // Starting threads costs more than a few mobs do.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 8).min(groups.len());
+        if cores < 2 || groups.iter().map(Vec::len).sum::<usize>() < 48 {
+            return work();
+        }
+        std::thread::scope(|s| {
+            let others: Vec<_> = (1..cores).map(|_| s.spawn(work)).collect();
+            let mut out = work();
+            for t in others {
+                match t.join() {
+                    Ok(o) => out.extend(o),
+                    Err(e) => std::panic::resume_unwind(e),
+                }
+            }
+            out
+        })
+    }
+
+    fn tick_one(&self, server: &Server, id: i64, players: &[(f32, f32)], crowd: &Crowd, out: &mut Vec<Protocol>) {
+        let Some(mut m) = self.mobs.lock().get(&id).cloned() else { return };
+        // Like vanilla's simulation distance: mobs nobody is near don't think or move (and
+        // don't pathfind into chunks nobody needs). Tests run without players, so not there.
+        if !awake(players, m.pos) && m.dying == 0 {
+            // Still despawn like vanilla past 128 blocks.
+            if self.despawn(server, &m) {
                 self.mobs.lock().remove(&id);
                 out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                continue;
             }
-            // Idle sounds now and then (vanilla: about every 8 seconds on average).
-            if m.dying == 0 && !matches!(m.kind, Kind::Boat | Kind::Minecart | Kind::ChestMinecart | Kind::EndCrystal) && self.rand().is_multiple_of(80) {
-                out.push(mob_sound("ambient", m.kind, m.pos, m.baby > 0));
+            return;
+        }
+        // Animals too (Bedrock despawns natural passive mobs), not just hostiles.
+        if m.dying == 0 && !m.kind.hostile() && !m.kind.aquatic() && !m.kind.flies() && !cfg!(test) && self.despawn(server, &m) {
+            self.mobs.lock().remove(&id);
+            out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+            return;
+        }
+        // Idle sounds now and then (vanilla: about every 8 seconds on average).
+        if m.dying == 0 && !matches!(m.kind, Kind::Boat | Kind::Minecart | Kind::ChestMinecart | Kind::EndCrystal) && self.rand().is_multiple_of(80) {
+            out.push(mob_sound("ambient", m.kind, m.pos, m.baby > 0));
+        }
+        if m.dying > 0 {
+            m.dying -= 1;
+            if m.dying == 0 {
+                self.mobs.lock().remove(&id);
+                out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+            } else {
+                self.mobs.lock().insert(id, m);
             }
-            if m.dying > 0 {
-                m.dying -= 1;
-                if m.dying == 0 {
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                } else {
-                    self.mobs.lock().insert(id, m);
-                }
-                continue;
+            return;
+        }
+        if m.baby > 0 {
+            m.baby -= 1;
+            if m.baby == 0 {
+                out.push(data_packet(&m)); // grew up
             }
-            if m.baby > 0 {
-                m.baby -= 1;
-                if m.baby == 0 {
-                    out.push(data_packet(&m)); // grew up
-                }
-            }
-            m.cooldown = m.cooldown.saturating_sub(1);
-            m.age = m.age.wrapping_add(1);
-            if let Some(p) = m.passenger
-                && (server.get(p).is_none() || m.health <= 0.0)
-            {
-                m.passenger = None;
-                out.extend([link_packet(id, p, false), rider_flag(p, false, m.kind)]);
-            }
-            if let Some(r) = m.rider {
-                use bedrock::protocol::v975::enums::ActorEvent;
-                if server.get(r).is_none() || m.health <= 0.0 {
-                    m.rider = None;
-                    out.extend([link_packet(id, r, false), rider_flag(r, false, m.kind), data_packet(&m)]);
-                } else {
-                    // An untamed horse decides after a few seconds: keep the rider (tamed) or buck.
-                    if m.buck > 0 {
-                        m.buck -= 1;
-                        if m.buck == 0 {
-                            let tame_ok = server.get(r).is_none_or(|p| server.plugins.entity_tame(server, &p, id, m.kind.identifier()));
-                            if tame_ok && self.rand() % 100 < m.temper {
-                                m.owner = Some(r);
-                                out.extend([event(id, ActorEvent::TamingSucceeded), data_packet(&m)]);
-                            } else {
-                                m.temper = (m.temper + 5).min(100);
-                                m.rider = None;
-                                out.extend([event(id, ActorEvent::TamingFailed), link_packet(id, r, false), rider_flag(r, false, m.kind), data_packet(&m)]);
-                                out.push(sound("mob.horse.angry", m.pos));
-                            }
+        }
+        m.cooldown = m.cooldown.saturating_sub(1);
+        m.age = m.age.wrapping_add(1);
+        if let Some(p) = m.passenger
+            && (server.get(p).is_none() || m.health <= 0.0)
+        {
+            m.passenger = None;
+            out.extend([link_packet(id, p, false), rider_flag(p, false, m.kind)]);
+        }
+        if let Some(r) = m.rider {
+            use bedrock::protocol::v975::enums::ActorEvent;
+            if server.get(r).is_none() || m.health <= 0.0 {
+                m.rider = None;
+                out.extend([link_packet(id, r, false), rider_flag(r, false, m.kind), data_packet(&m)]);
+            } else {
+                // An untamed horse decides after a few seconds: keep the rider (tamed) or buck.
+                if m.buck > 0 {
+                    m.buck -= 1;
+                    if m.buck == 0 {
+                        let tame_ok = server.get(r).is_none_or(|p| server.plugins.entity_tame(server, &p, id, m.kind.identifier()));
+                        if tame_ok && self.rand() % 100 < m.temper {
+                            m.owner = Some(r);
+                            out.extend([event(id, ActorEvent::TamingSucceeded), data_packet(&m)]);
+                        } else {
+                            m.temper = (m.temper + 5).min(100);
+                            m.rider = None;
+                            out.extend([event(id, ActorEvent::TamingFailed), link_packet(id, r, false), rider_flag(r, false, m.kind), data_packet(&m)]);
+                            out.push(sound("mob.horse.angry", m.pos));
                         }
                     }
-                    if m.kind.cart() {
-                        self.cart(server, &mut m, &mut out);
-                        if let Some(slot) = self.mobs.lock().get_mut(&id) {
-                            (slot.pos, slot.vel, slot.yaw, slot.on_ground, slot.sent, slot.rider) = (m.pos, m.vel, m.yaw, m.on_ground, m.sent, m.rider);
-                        }
-                        continue;
-                    }
-                    // Ridden: the rider steers, so no AI or physics of its own.
-                    if m.sent.0 != m.pos || (m.sent.1 - m.yaw).abs() > 2.0 {
-                        m.sent = (m.pos, m.yaw, m.head_yaw);
-                        out.push(move_packet(&m));
-                    }
-                    // Only write back what this tick changed: `ride` moves the mob meanwhile.
+                }
+                if m.kind.cart() {
+                    self.cart(server, &mut m, out);
                     if let Some(slot) = self.mobs.lock().get_mut(&id) {
-                        (slot.rider, slot.owner, slot.temper, slot.buck, slot.sent) = (m.rider, m.owner, m.temper, m.buck, m.sent);
+                        (slot.pos, slot.vel, slot.yaw, slot.on_ground, slot.sent, slot.rider) = (m.pos, m.vel, m.yaw, m.on_ground, m.sent, m.rider);
                     }
-                    continue;
+                    return;
                 }
-            }
-            if m.love > 0 {
-                m.love -= 1;
-                if m.love % 20 == 0 {
-                    use bedrock::protocol::v975::enums::ActorEvent;
-                    out.push(event(id, ActorEvent::InLoveHearts));
+                // Ridden: the rider steers, so no AI or physics of its own.
+                if m.sent.0 != m.pos || (m.sent.1 - m.yaw).abs() > 2.0 {
+                    m.sent = (m.pos, m.yaw, m.head_yaw);
+                    out.push(move_packet(&m));
                 }
-            }
-            if m.kind.cart() && m.rider.is_none() {
-                self.cart(server, &mut m, &mut out);
-                // A lit TNT minecart goes off after 4 seconds (power 4).
-                if m.kind == Kind::TntMinecart && m.fuse > 0 {
-                    m.fuse += 1;
-                    if m.fuse > 4 * TPS {
-                        self.mobs.lock().remove(&id);
-                        out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                        explode(server, m.pos, 4.0, "TNT");
-                        continue;
-                    }
-                }
+                // Only write back what this tick changed: `ride` moves the mob meanwhile.
                 if let Some(slot) = self.mobs.lock().get_mut(&id) {
-                    (slot.pos, slot.vel, slot.yaw, slot.on_ground, slot.sent, slot.fuse) = (m.pos, m.vel, m.yaw, m.on_ground, m.sent, m.fuse);
+                    (slot.rider, slot.owner, slot.temper, slot.buck, slot.sent) = (m.rider, m.owner, m.temper, m.buck, m.sent);
                 }
-                continue;
+                return;
             }
-            if matches!(m.kind, Kind::EndCrystal | Kind::Boat | Kind::ArmorStand) {
-                continue; // crystals sit on their pillar, boats and armor stands stay where they were left
+        }
+        if m.love > 0 {
+            m.love -= 1;
+            if m.love % 20 == 0 {
+                use bedrock::protocol::v975::enums::ActorEvent;
+                out.push(event(id, ActorEvent::InLoveHearts));
             }
-            self.surroundings(server, &mut m, &mut out);
-            // Zombies turn into drowned after 45 s under water, husks into zombies.
-            if m.air > 45 * TPS && let Some(into) = match m.kind { Kind::Zombie => Some(Kind::Drowned), Kind::Husk => Some(Kind::Zombie), _ => None } {
+        }
+        if m.kind.cart() && m.rider.is_none() {
+            self.cart(server, &mut m, out);
+            // A lit TNT minecart goes off after 4 seconds (power 4).
+            if m.kind == Kind::TntMinecart && m.fuse > 0 {
+                m.fuse += 1;
+                if m.fuse > 4 * TPS {
+                    self.mobs.lock().remove(&id);
+                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+                    explode(server, m.pos, 4.0, "TNT");
+                    return;
+                }
+            }
+            if let Some(slot) = self.mobs.lock().get_mut(&id) {
+                (slot.pos, slot.vel, slot.yaw, slot.on_ground, slot.sent, slot.fuse) = (m.pos, m.vel, m.yaw, m.on_ground, m.sent, m.fuse);
+            }
+            return;
+        }
+        if matches!(m.kind, Kind::EndCrystal | Kind::Boat | Kind::ArmorStand) {
+            return; // crystals sit on their pillar, boats and armor stands stay where they were left
+        }
+        self.surroundings(server, &mut m, out);
+        // Zombies turn into drowned after 45 s under water, husks into zombies.
+        if m.air > 45 * TPS && let Some(into) = match m.kind { Kind::Zombie => Some(Kind::Drowned), Kind::Husk => Some(Kind::Zombie), _ => None } {
+            self.mobs.lock().remove(&id);
+            out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+            let nid = self.spawn(server, into, m.pos);
+            crate::plugin::later(crate::plugin::Later::Transform(id, m.kind.identifier(), into.identifier(), nid));
+            return;
+        }
+        m.weak = m.weak.saturating_sub(1);
+        if m.curing > 0 {
+            m.curing -= 1;
+            if m.curing == 0 {
+                // Cured: the zombie villager becomes a villager (PNX EntityZombieVillager).
                 self.mobs.lock().remove(&id);
                 out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                let nid = self.spawn(server, into, m.pos);
-                crate::plugin::later(crate::plugin::Later::Transform(id, m.kind.identifier(), into.identifier(), nid));
-                continue;
-            }
-            m.weak = m.weak.saturating_sub(1);
-            if m.curing > 0 {
-                m.curing -= 1;
-                if m.curing == 0 {
-                    // Cured: the zombie villager becomes a villager (PNX EntityZombieVillager).
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                    let pos = m.pos;
-                    out.push(sound("mob.zombie.unfect", pos));
-                    let nid = self.spawn(server, Kind::Villager, pos);
-                    crate::plugin::later(crate::plugin::Later::Transform(id, Kind::ZombieVillager.identifier(), Kind::Villager.identifier(), nid));
-                    if let Some(p) = CURED_BY.lock().remove(&id) {
-                        CURED_BY.lock().insert(nid, p);
-                    }
-                    continue;
+                let pos = m.pos;
+                out.push(sound("mob.zombie.unfect", pos));
+                let nid = self.spawn(server, Kind::Villager, pos);
+                crate::plugin::later(crate::plugin::Later::Transform(id, Kind::ZombieVillager.identifier(), Kind::Villager.identifier(), nid));
+                if let Some(p) = CURED_BY.lock().remove(&id) {
+                    CURED_BY.lock().insert(nid, p);
                 }
+                return;
             }
-            if m.kind == Kind::SnowGolem {
-                self.snow_golem(server, &mut m);
+        }
+        if m.kind == Kind::SnowGolem {
+            self.snow_golem(server, &mut m);
+        }
+        if let Some(h) = m.leash {
+            self.follow_lead(server, &mut m, h, out);
+        }
+        // Polar bears go for players who come near their cubs (vanilla).
+        if m.kind == Kind::PolarBear && m.baby == 0 && m.aggro.is_none() && self.rand().is_multiple_of(10) {
+            let cub = self.nearest(&m, 16.0, |o| o.kind == Kind::PolarBear && o.baby > 0).map(|c| c.1);
+            if let Some(c) = cub
+                && let Some(p) = server.all().into_iter().find(|p| self.targetable.lock().contains(&p.id) && dist2((p.pos.0, p.pos.1 - 1.62, p.pos.2), c) < 8.0 * 8.0)
+            {
+                m.aggro = Some(p.id);
             }
-            if let Some(h) = m.leash {
-                self.follow_lead(server, &mut m, h, &mut out);
-            }
-            // Polar bears go for players who come near their cubs (vanilla).
-            if m.kind == Kind::PolarBear && m.baby == 0 && m.aggro.is_none() && self.rand().is_multiple_of(10) {
-                let cub = self.nearest(&m, 16.0, |o| o.kind == Kind::PolarBear && o.baby > 0).map(|c| c.1);
-                if let Some(c) = cub
-                    && let Some(p) = server.all().into_iter().find(|p| self.targetable.lock().contains(&p.id) && dist2((p.pos.0, p.pos.1 - 1.62, p.pos.2), c) < 8.0 * 8.0)
-                {
-                    m.aggro = Some(p.id);
-                }
-            }
-            // Wandering traders and their llamas leave when their time is up.
-            if m.lifetime > 0 {
-                m.lifetime -= 1;
-                if m.lifetime == 0 && m.owner.is_none() && !m.kept {
-                    crate::plugin::later(crate::plugin::Later::Expire(id, m.kind.identifier()));
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                    continue;
-                }
-                if let Some(slot) = self.mobs.lock().get_mut(&id) {
-                    slot.lifetime = m.lifetime;
-                }
-            }
-            // Tadpoles grow into frogs after about 20 minutes (12000 ticks, vanilla).
-            if m.kind == Kind::Tadpole && m.dying == 0 && self.rand() % (12_000 / 2) == 0 {
+        }
+        // Wandering traders and their llamas leave when their time is up.
+        if m.lifetime > 0 {
+            m.lifetime -= 1;
+            if m.lifetime == 0 && m.owner.is_none() && !m.kept {
+                crate::plugin::later(crate::plugin::Later::Expire(id, m.kind.identifier()));
                 self.mobs.lock().remove(&id);
                 out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                self.spawn(server, Kind::Frog, m.pos);
-                continue;
+                return;
             }
-            // The wither's boss bar for everyone within 64 blocks.
-            if m.kind == Kind::Wither && m.dying == 0 && self.rand().is_multiple_of(5) {
-                for p in server.all() {
-                    if dist2(p.pos, m.pos) < 64.0 * 64.0 {
-                        crate::ui::boss_bar(server, p.id, "Wither", (m.health / m.kind.max_health()).clamp(0.0, 1.0), 5);
-                    }
+            if let Some(slot) = self.mobs.lock().get_mut(&id) {
+                slot.lifetime = m.lifetime;
+            }
+        }
+        // Tadpoles grow into frogs after about 20 minutes (12000 ticks, vanilla).
+        if m.kind == Kind::Tadpole && m.dying == 0 && self.rand() % (12_000 / 2) == 0 {
+            self.mobs.lock().remove(&id);
+            out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+            self.spawn(server, Kind::Frog, m.pos);
+            return;
+        }
+        // The wither's boss bar for everyone within 64 blocks.
+        if m.kind == Kind::Wither && m.dying == 0 && self.rand().is_multiple_of(5) {
+            for p in server.all() {
+                if dist2(p.pos, m.pos) < 64.0 * 64.0 {
+                    crate::ui::boss_bar(server, p.id, "Wither", (m.health / m.kind.max_health()).clamp(0.0, 1.0), 5);
                 }
             }
-            if m.kind.flies() {
-                self.fly(server, &mut m, &mut out);
-                if (m.kind.hostile() || m.kind == Kind::Bat) && self.despawn(server, &m) {
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                    continue;
-                }
-            } else if (m.kind.hostile() && !m.kind.aquatic()) || (m.kind.neutral() && m.aggro.is_some()) {
-                if self.hostile(server, &mut m, &mut out) {
-                    // Exploded: gone without the death animation.
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                    continue;
-                }
-                if m.health <= 0.0 && m.dying == 0 {
-                    use bedrock::protocol::v975::enums::ActorEvent;
-                    m.dying = 10;
-                    out.push(event(id, ActorEvent::Death));
-                    self.mobs.lock().insert(id, m);
-                    continue;
-                }
-                if m.kind.hostile() && self.despawn(server, &m) {
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                    continue;
-                }
-            } else if m.kind.aquatic() {
-                if self.despawn(server, &m) {
-                    self.mobs.lock().remove(&id);
-                    out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                    continue;
-                }
-                self.swim(server, &mut m);
-                if m.kind.hostile() {
-                    self.laser(server, &mut m);
-                }
-            } else if m.kind.companion() {
-                self.defend(server, &mut m);
-            } else if m.kind == Kind::Villager {
-                self.villager(server, &mut m, &mut out);
-            } else if let Some(partner) = self.think(server, &mut m) {
-                self.breed(server, &mut m, partner, &mut out);
+        }
+        if m.kind.flies() {
+            self.fly(server, &mut m, out);
+            if (m.kind.hostile() || m.kind == Kind::Bat) && self.despawn(server, &m) {
+                self.mobs.lock().remove(&id);
+                out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+                return;
             }
-            if m.sheared {
-                m.regrow = m.regrow.saturating_sub(1);
-                if m.regrow == 0 {
-                    m.sheared = false; // grazed and grew its wool back
-                    crate::plugin::later(crate::plugin::Later::Regrow(m.id));
-                    out.push(data_packet(&m));
-                }
+        } else if (m.kind.hostile() && !m.kind.aquatic()) || (m.kind.neutral() && m.aggro.is_some()) {
+            if self.hostile(server, &mut m, out) {
+                // Exploded: gone without the death animation.
+                self.mobs.lock().remove(&id);
+                out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+                return;
             }
             if m.health <= 0.0 && m.dying == 0 {
                 use bedrock::protocol::v975::enums::ActorEvent;
                 m.dying = 10;
                 out.push(event(id, ActorEvent::Death));
                 self.mobs.lock().insert(id, m);
-                continue;
+                return;
             }
-            if !m.asleep && m.rider.is_none() && !matches!(m.kind, Kind::Shulker | Kind::EnderDragon) {
-                self.push_apart(&mut m, &crowd);
-            }
-            self.doors(server, &mut m, &mut out);
-            if m.asleep {
-                m.vel = (0.0, 0.0, 0.0);
-            } else if m.kind.flies() {
-                self.fly_physics(server, &mut m);
-            } else if m.kind.aquatic() {
-                self.swim_physics(server, &mut m);
-            } else {
-                self.physics(server, &mut m);
-            }
-            let ((sp, sy, sh), p) = (m.sent, m.pos);
-            if (sp.0 - p.0).abs() + (sp.1 - p.1).abs() + (sp.2 - p.2).abs() > 0.02 || (sy - m.yaw).abs() > 2.0 || (sh - m.head_yaw).abs() > 4.0 {
-                m.sent = (p, m.yaw, m.head_yaw);
-                out.push(move_packet(&m));
-            }
-            if m.pos.1 < -100.0 {
+            if m.kind.hostile() && self.despawn(server, &m) {
                 self.mobs.lock().remove(&id);
                 out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
-                continue;
+                return;
             }
-            let (hurts, at) = (std::mem::take(&mut m.hurts), m.pos);
-            if let Some(slot) = self.mobs.lock().get_mut(&id) {
-                *slot = m;
+        } else if m.kind.aquatic() {
+            if self.despawn(server, &m) {
+                self.mobs.lock().remove(&id);
+                out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+                return;
             }
-            // Through `hurt_with`, so it dies properly: drops, sounds, plugin events.
-            if hurts > 0.0 {
-                self.hurt_with(server, id, hurts, at, None, Hit { world: true, ..Default::default() });
+            self.swim(server, &mut m);
+            if m.kind.hostile() {
+                self.laser(server, &mut m);
+            }
+        } else if m.kind.companion() {
+            self.defend(server, &mut m);
+        } else if m.kind == Kind::Villager {
+            self.villager(server, &mut m, out);
+        } else if let Some(partner) = self.think(server, &mut m) {
+            self.breed(server, &mut m, partner, out);
+        }
+        if m.sheared {
+            m.regrow = m.regrow.saturating_sub(1);
+            if m.regrow == 0 {
+                m.sheared = false; // grazed and grew its wool back
+                crate::plugin::later(crate::plugin::Later::Regrow(m.id));
+                out.push(data_packet(&m));
             }
         }
-        self.tick_arrows(server, &mut out);
-        self.tick_thrown(server, &mut out);
-        for p in out {
-            broadcast(server, p);
+        if m.health <= 0.0 && m.dying == 0 {
+            use bedrock::protocol::v975::enums::ActorEvent;
+            m.dying = 10;
+            out.push(event(id, ActorEvent::Death));
+            self.mobs.lock().insert(id, m);
+            return;
+        }
+        if !m.asleep && m.rider.is_none() && !matches!(m.kind, Kind::Shulker | Kind::EnderDragon) {
+            self.push_apart(&mut m, crowd);
+        }
+        self.doors(server, &mut m, out);
+        if m.asleep {
+            m.vel = (0.0, 0.0, 0.0);
+        } else if m.kind.flies() {
+            self.fly_physics(server, &mut m);
+        } else if m.kind.aquatic() {
+            self.swim_physics(server, &mut m);
+        } else {
+            self.physics(server, &mut m);
+        }
+        let ((sp, sy, sh), p) = (m.sent, m.pos);
+        if (sp.0 - p.0).abs() + (sp.1 - p.1).abs() + (sp.2 - p.2).abs() > 0.02 || (sy - m.yaw).abs() > 2.0 || (sh - m.head_yaw).abs() > 4.0 {
+            m.sent = (p, m.yaw, m.head_yaw);
+            out.push(move_packet(&m));
+        }
+        if m.pos.1 < -100.0 {
+            self.mobs.lock().remove(&id);
+            out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+            return;
+        }
+        let (hurts, at) = (std::mem::take(&mut m.hurts), m.pos);
+        if let Some(slot) = self.mobs.lock().get_mut(&id) {
+            *slot = m;
+        }
+        // Through `hurt_with`, so it dies properly: drops, sounds, plugin events.
+        if hurts > 0.0 {
+            self.hurt_with(server, id, hurts, at, None, Hit { world: true, ..Default::default() });
         }
     }
 
@@ -4128,6 +4160,31 @@ impl Mobs {
 /// distance is 4 chunks; a bit more so mobs at the edge of view still move).
 const SIMULATION: f32 = 96.0;
 
+/// Farther apart than two mobs can want the same thing (villagers claim beds up to 24 blocks away).
+const REACH: f32 = 48.0;
+
+/// Splits mobs into groups at least `REACH` apart: what one does can't touch another group, so
+/// they can run at the same time.
+fn groups(mobs: &[(i64, (f32, f32, f32))]) -> Vec<Vec<i64>> {
+    let mut cells: HashMap<(i32, i32), Vec<i64>> = HashMap::new();
+    for (id, p) in mobs {
+        cells.entry(((p.0 / REACH).floor() as i32, (p.2 / REACH).floor() as i32)).or_default().push(*id);
+    }
+    let mut out = Vec::new();
+    while let Some(&start) = cells.keys().next() {
+        let (mut group, mut todo) = (Vec::new(), vec![start]);
+        while let Some((x, z)) = todo.pop() {
+            if let Some(ids) = cells.remove(&(x, z)) {
+                group.extend(ids);
+                todo.extend((-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz))));
+            }
+        }
+        out.push(group);
+    }
+    out.sort_by_key(|g| std::cmp::Reverse(g.len())); // the biggest first, so none is left for last
+    out
+}
+
 /// Whether a mob at `at` is close enough to a player to be running. Tests run without players.
 fn awake(players: &[(f32, f32)], at: (f32, f32, f32)) -> bool {
     cfg!(test) || players.iter().any(|p| (p.0 - at.0).powi(2) + (p.1 - at.2).powi(2) < SIMULATION * SIMULATION)
@@ -4767,6 +4824,19 @@ mod tests {
         ticks(32 * TPS);
         assert!(mob(&server, z).is_none());
         assert!(server.mobs.mobs.lock().values().any(|m| m.kind == Kind::Drowned && (m.pos.0 - 1060.5).abs() < 3.0), "a drowned instead");
+    }
+
+    #[test]
+    fn groups_that_run_together_are_out_of_each_others_reach() {
+        let mobs: Vec<(i64, (f32, f32, f32))> = (0..400).map(|i| (i, (((i * 7919) % 2000) as f32 - 1000.0, 64.0, ((i * 104_729) % 2000) as f32 - 1000.0))).collect();
+        let g = groups(&mobs);
+        assert!(g.len() > 1 && g.iter().map(Vec::len).sum::<usize>() == mobs.len());
+        let of = |id: i64| g.iter().position(|g| g.contains(&id));
+        for (a, pa) in &mobs {
+            for (b, pb) in &mobs {
+                assert!(of(*a) == of(*b) || (pa.0 - pb.0).abs().max((pa.2 - pb.2).abs()) >= REACH);
+            }
+        }
     }
 
     #[test]

@@ -27,10 +27,9 @@ pub struct Cell {
 
 /// `b` as something walking sees it.
 pub fn cell(b: i32) -> Cell {
-    thread_local! {
-        static SEEN: std::cell::RefCell<HashMap<i32, Cell>> = std::cell::RefCell::new(HashMap::new());
-    }
-    SEEN.with_borrow_mut(|s| *s.entry(b).or_insert_with(|| look(b)))
+    static ALL: std::sync::OnceLock<HashMap<i32, Cell>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| crate::blocks::ids().iter().map(|&b| (b, look(b))).collect());
+    all.get(&b).copied().unwrap_or_else(|| look(b))
 }
 
 fn look(b: i32) -> Cell {

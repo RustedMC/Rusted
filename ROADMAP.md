@@ -9,7 +9,7 @@ where each part of the PowerNukkitX port stands.
 
 ✅ done · 🔨 in progress · ⏳ planned
 
-**Where we are:** 0.8.6. The world generator is seed-exact with PNX, survival mostly plays like
+**Where we are:** 0.8.7. The world generator is seed-exact with PNX, survival mostly plays like
 vanilla, and the plugin API is past PNX's (231 events, Rust, `.wasm`, Lua and JavaScript). What's
 left is mostly the last 10% of vanilla, hardening against bad clients, and proving it holds up
 under real load.
@@ -191,7 +191,8 @@ A public server gets bad clients, hacked clients and attacks. Rusted must surviv
 
 ### Performance
 - ⏳ Load test at 100 and 200 real-behaving bots, on lighter bots that don't need a second PC
-- ⏳ World ticking spread over several CPU cores (per region or per world)
+- ✅ **0.8.7** Mobs spread over several CPU cores (per area)
+- ⏳ Redstone, liquids and random ticks spread over several CPU cores
 - ⏳ Faster chunk generation, lighting and compression
 - ⏳ Plugins on a compiling engine (wasmtime) if they show up as a bottleneck
 - ⏳ Tick time budgets: the server stays at 20 TPS and sheds work instead of lagging

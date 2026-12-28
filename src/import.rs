@@ -182,7 +182,7 @@ impl Column {
 pub struct Imported {
     file: Mutex<File>,
     index: HashMap<Key, (u64, u32)>,
-    cache: Mutex<HashMap<Key, Arc<Column>>>,
+    cache: crate::world::Parts<crate::overworld::density::FxMap<Key, Arc<Column>>>,
 }
 
 impl Imported {
@@ -225,13 +225,13 @@ impl Imported {
             Some(index)
         };
         let index = read().ok_or_else(bad)?;
-        Ok(Self { file: Mutex::new(file), index, cache: Mutex::default() })
+        Ok(Self { file: Mutex::new(file), index, cache: Default::default() })
     }
 
     pub fn column(&self, dim: u8, cx: i32, cz: i32) -> Option<Arc<Column>> {
         let key = (dim, cx, cz);
         let &(at, len) = self.index.get(&key)?;
-        if let Some(c) = self.cache.lock().get(&key) {
+        if let Some(c) = self.cache.of(cx, cz).lock().get(&key) {
             return Some(c.clone());
         }
         let mut raw = vec![0; len as usize];
@@ -243,8 +243,8 @@ impl Imported {
             println!("Imported chunk {cx}, {cz} (dimension {dim}) can't be read and shows as air.");
             Column::new(dim)
         });
-        let mut m = self.cache.lock();
-        if m.len() >= crate::world::cache_limit() {
+        let mut m = self.cache.of(cx, cz).lock();
+        if m.len() >= crate::world::part_limit() {
             crate::world::evict(&mut m, |&(_, x, z)| (x, z));
         }
         Some(m.entry(key).or_insert(Arc::new(c)).clone())

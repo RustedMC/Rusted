@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.7
+
+**Mobs use several CPU cores**
+
+- Mobs around players in different places now run at the same time, on up to half of the computer's cores (8 at most). With 4 players apart and 600 mobs, a mob tick takes about 35 ms instead of 76 ms (16-thread PC).
+- Mobs close to each other still run one after another, so farms and fights behave the same. A server where everyone is in one place gains little.
+- Looking up blocks no longer makes different parts of the server wait for each other.
+
+**Fixed**
+
+- The fly check could throw a player back to where they were before a teleport (`/tp`, homes, warps).
+
 ## 0.8.6
 
 **Bring your own world**

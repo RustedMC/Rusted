@@ -43,6 +43,7 @@ impl Session {
         // The server moved them since their last input (teleport, respawn, portal).
         let Some(last) = self.last_pos.filter(|l| *l == me.pos) else {
             self.movement.trust(4.0);
+            self.movement.ground = None; // being put back must not undo the teleport
             return true;
         };
         let feet = (pos.0, pos.1 - 1.62, pos.2);
