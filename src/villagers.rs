@@ -186,10 +186,48 @@ pub fn find_job(world: &crate::world::World, villager: i64, at: (i32, i32, i32))
     None
 }
 
+/// Beds villagers sleep in: bed head -> villager.
+static BEDS: Mutex<Option<HashMap<(i32, i32, i32), i64>>> = Mutex::new(None);
+
+/// The nearest block within `r` (4 up or down) that `f` likes.
+pub fn find_block(world: &crate::world::World, at: (i32, i32, i32), r: i32, f: impl Fn((i32, i32, i32), i32) -> bool) -> Option<(i32, i32, i32)> {
+    let mut best = None;
+    for x in at.0 - r..=at.0 + r {
+        for z in at.2 - r..=at.2 + r {
+            for y in at.1 - 4..=at.1 + 4 {
+                let d = (x - at.0).pow(2) + (y - at.1).pow(2) + (z - at.2).pow(2);
+                if best.is_none_or(|(b, _)| d < b) && f((x, y, z), world.get(x, y, z)) {
+                    best = Some((d, (x, y, z)));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+pub fn is_bed_head(b: i32) -> bool {
+    crate::blocks::entry(b).is_some_and(|e| e.name == "minecraft:bed") && matches!(crate::blocks::state(b, "head_piece_bit"), Some(crate::blocks::State::Bool(true)))
+}
+
+/// Claims a free bed within 24 blocks for `villager`.
+pub fn find_bed(world: &crate::world::World, villager: i64, at: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
+    let taken = BEDS.lock().clone().unwrap_or_default();
+    let bed = find_block(world, at, 24, |p, b| is_bed_head(b) && taken.get(&p).is_none_or(|v| *v == villager))?;
+    BEDS.lock().get_or_insert_with(HashMap::new).insert(bed, villager);
+    Some(bed)
+}
+
 /// Villager died or lost its job.
 pub fn release(villager: i64) {
+    release_bed(villager);
     if let Some(c) = CLAIMED.lock().as_mut() {
         c.retain(|_, v| *v != villager);
+    }
+}
+
+pub fn release_bed(villager: i64) {
+    if let Some(b) = BEDS.lock().as_mut() {
+        b.retain(|_, v| *v != villager);
     }
 }
 

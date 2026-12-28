@@ -140,6 +140,7 @@ impl Session {
             let kind = self.server.mobs.kind_of(target);
             let bonus = enchant::melee_bonus(&data, kind.is_some_and(|k| k.undead()), kind.is_some_and(|k| k.arthropod()));
             let hit = mobs::Hit {
+                world: false,
                 creative: !survival_like(&self.mode),
                 knockback: enchant::level(&data, enchant::KNOCKBACK) + self.sprinting as i16,
                 fire: 40 * enchant::level(&data, enchant::FIRE_ASPECT) as u32, // 4 s per level

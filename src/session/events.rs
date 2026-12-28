@@ -67,6 +67,9 @@ impl Session {
             let inventory = (0..inventory::MAIN).map(|i| self.inv.held(i).cloned()).collect();
             let eq = players::Equipment { held: self.inv.held(self.selected_slot as usize).cloned(), armor, inventory };
             let name = |s: &Option<inventory::Stack>| s.as_ref().and_then(|s| items::name_of(s.item.id)).unwrap_or("").to_string();
+            // Mobs notice sneaking players later, and invisible ones only up close (by their armour).
+            let shown = if self.effects.level(effects::INVISIBILITY).is_some() { 0.07 + 0.2 * eq.armor.iter().flatten().count() as f32 } else { 1.0 };
+            self.server.mobs.set_visible(self.id, shown * if self.sneaking { 0.8 } else { 1.0 });
             let old = players::EQUIPMENT.lock().as_ref().and_then(|e| e.get(&self.id)).map(|e| e.armor.each_ref().map(name));
             let now = eq.armor.each_ref().map(name);
             players::EQUIPMENT.lock().get_or_insert_with(Default::default).insert(self.id, eq);

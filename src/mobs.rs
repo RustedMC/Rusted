@@ -12,6 +12,7 @@ use bedrock::protocol::v2168::enums::DataItemType;
 use crate::Protocol;
 use crate::overworld::feature::blocks;
 use crate::players::{Event, Server};
+use crate::walk::{What, cell, path};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Kind {
@@ -296,6 +297,56 @@ impl Kind {
         matches!(self.spec().class, Class::Aquatic | Class::AquaticHostile)
     }
 
+    /// Fire and lava don't hurt it.
+    fn fireproof(self) -> bool {
+        matches!(self, Kind::Blaze | Kind::Ghast | Kind::MagmaCube | Kind::Strider | Kind::WitherSkeleton | Kind::ZombiePigman | Kind::Wither | Kind::Warden | Kind::EnderDragon)
+    }
+
+    /// Lands on its feet however far it falls.
+    fn lands_softly(self) -> bool {
+        self.flies() || self.aquatic() || matches!(self, Kind::Chicken | Kind::Cat | Kind::Ocelot | Kind::IronGolem | Kind::SnowGolem | Kind::MagmaCube | Kind::Shulker | Kind::Breeze | Kind::Wither)
+    }
+
+    /// Doesn't drown.
+    fn breathes_water(self) -> bool {
+        self.undead() || self.aquatic() || matches!(self, Kind::IronGolem | Kind::SnowGolem | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Warden | Kind::Creaking | Kind::Shulker | Kind::EnderDragon | Kind::Wither)
+    }
+
+    /// Water burns it.
+    fn hates_water(self) -> bool {
+        matches!(self, Kind::Enderman | Kind::Blaze | Kind::Strider | Kind::SnowGolem)
+    }
+
+    /// Walks the bottom instead of floating.
+    fn sinks(self) -> bool {
+        matches!(self, Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Skeleton | Kind::Stray | Kind::Bogged | Kind::IronGolem)
+    }
+
+    fn opens_doors(self) -> bool {
+        matches!(self, Kind::Villager | Kind::WanderingTrader | Kind::Piglin)
+    }
+
+    /// Zombies beat doors down on hard difficulty.
+    fn breaks_doors(self) -> bool {
+        matches!(self, Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Vindicator) && *crate::commands::DIFFICULTY.lock() == 3
+    }
+
+    /// How far it notices players.
+    fn sight(self) -> f32 {
+        match self {
+            Kind::EnderDragon => 150.0,
+            Kind::Ghast | Kind::Phantom | Kind::Wither => 64.0,
+            Kind::Blaze => 48.0,
+            k if k.flies() => 24.0,
+            _ => 16.0,
+        }
+    }
+
+    /// Knows where players are without seeing them.
+    fn senses_through_walls(self) -> bool {
+        matches!(self, Kind::Warden | Kind::EnderDragon | Kind::Wither | Kind::Vex)
+    }
+
     /// Fights for players or its owner (golems, wolves, cats).
     fn companion(self) -> bool {
         self.spec().class == Class::Companion
@@ -455,13 +506,38 @@ pub struct Mob {
     push: Option<f32>,
     /// Chest minecarts: where their items are kept in the container store (see `cart_store`).
     home: Option<(i32, i32, i32)>,
-    /// Memory and current behaviour (passive mobs so far; see `ai`).
+    /// Memory and current behaviour (see `ai`).
     brain: crate::ai::Brain,
+    /// Ticks lived.
+    age: u32,
+    /// Blocks fallen so far, ticks under water, and damage from the world to take this tick.
+    fall: f32,
+    air: u32,
+    hurts: f32,
+    /// A door it opened or is breaking down, and ticks left until it shuts or breaks.
+    door: Option<((i32, i32, i32), u32)>,
+    /// Villagers: in bed.
+    asleep: bool,
+    /// Where it was a while ago, to notice being stuck.
+    mark: (f32, f32),
+}
+
+impl Mob {
+    fn walker(&self) -> crate::walk::Walker {
+        crate::walk::Walker {
+            tall: ((self.kind.size().1 * if self.baby > 0 { 0.5 } else { 1.0 }).ceil() as i32).clamp(1, 3),
+            doors: self.kind.opens_doors() || self.kind.breaks_doors(),
+            fireproof: self.kind.fireproof(),
+            swims: self.kind == Kind::Drowned,
+        }
+    }
 }
 
 /// Weapon enchantment effects on a hit.
 #[derive(Clone, Copy, Default)]
 pub struct Hit {
+    /// Fire, falls, cactus...: no knockback, and not held back by the last hit.
+    pub world: bool,
     /// By a creative player: an armor stand leaves no item (its gear still drops).
     pub creative: bool,
     pub knockback: i16,
@@ -591,6 +667,8 @@ pub struct Mobs {
     held: Mutex<HashMap<i64, String>>,
     /// Online players hostiles may target (survival/adventure).
     targetable: Mutex<HashSet<i64>>,
+    /// See `set_visible`.
+    visible: Mutex<HashMap<i64, f32>>,
     arrows: Mutex<Vec<Arrow>>,
     /// Chunks that already had their chance of animals.
     rolled: Mutex<HashSet<(i32, i32)>>,
@@ -687,6 +765,12 @@ fn data_of(m: &Mob) -> Vec<DataItem<Protocol>> {
             d.push(DataItem { data_item_id: Reserved092, data_item_type: T::Int64(crate::spawn::FLAGS_EXTENDED | 1 << (87 - 64)) });
         }
         d.push(DataItem { data_item_id: Target, data_item_type: T::Int64(m.aim) });
+    }
+    if m.asleep {
+        d.push(DataItem { data_item_id: Reserved092, data_item_type: T::Int64(crate::spawn::FLAGS_EXTENDED | 1 << (76 - 64)) });
+        if let Some((x, y, z)) = m.brain.memory.bed {
+            d.push(DataItem { data_item_id: BedPosition, data_item_type: T::Pos(bedrock::protocol::v662::types::BlockPos { x, y, z }) });
+        }
     }
     if m.kind == Kind::Boat {
         d.push(DataItem { data_item_id: Variant, data_item_type: T::Int(m.color as i32) });
@@ -936,11 +1020,15 @@ fn solid(b: i32) -> bool {
     blocks::is_solid(b) || blocks::is_leaves(b)
 }
 
-fn walkable(b: i32) -> bool {
-    !solid(b) && !blocks::is_lava(b)
-}
+/// See `Mobs::crowd`.
+type Crowd = HashMap<(i32, i32), Vec<(i64, (f32, f32, f32), (f32, f32))>>;
 
 impl Mobs {
+    /// How well mobs see this player: 1 normally, less when sneaking or invisible.
+    pub fn set_visible(&self, player: i64, how: f32) {
+        self.visible.lock().insert(player, how);
+    }
+
     /// True the first time End chunk (cx, cz) asks: its end city shulkers spawn once, ever.
     pub fn first_end_roll(&self, cx: i32, cz: i32) -> bool {
         self.end_rolled.lock().insert((cx, cz))
@@ -1015,7 +1103,7 @@ impl Mobs {
             id, kind, pos, vel: (0.0, 0.0, 0.0), yaw, health: kind.max_health(), on_ground: false, target: None, panic: 0, dying: 0,
             sent: (pos, yaw, yaw), head_yaw: yaw, path: vec![], love: 0, cooldown: if baby { GROW } else { 0 }, baby: if baby { GROW } else { 0 },
             aggro: None, attack_cd: 0, fuse: 0, burning: false, prey: None, owner: None, sitting: false,
-            color: if kind == Kind::Sheep { sheep_color(self.rand()) } else { 0 }, sheared: false, regrow: 0, hurt_at: None, fire: 0, job: None, weak: 0, curing: 0, captain: false, rider: None, passenger: None, steered: None, saddled: false, kept: false, lit: false, charged: false, perch: 0, lifetime: 0, leash: None, draw: 0, aim: 0, temper: 0, buck: 0, push: None, home: None, brain: Default::default(),
+            color: if kind == Kind::Sheep { sheep_color(self.rand()) } else { 0 }, sheared: false, regrow: 0, hurt_at: None, fire: 0, job: None, weak: 0, curing: 0, captain: false, rider: None, passenger: None, steered: None, saddled: false, kept: false, lit: false, charged: false, perch: 0, lifetime: 0, leash: None, draw: 0, aim: 0, temper: 0, buck: 0, push: None, home: None, brain: Default::default(), age: 0, fall: 0.0, air: 0, hurts: 0.0, door: None, asleep: false, mark: (0.0, 0.0),
         };
         let size = [1u8, 2, 4][(self.rand() % 3) as usize];
         if kind.spec().splits {
@@ -1046,7 +1134,7 @@ impl Mobs {
             id, kind, pos, vel: (0.0, 0.0, 0.0), yaw, health: (size as f32).powi(2), on_ground: false, target: None, panic: 0, dying: 0,
             sent: (pos, yaw, yaw), head_yaw: yaw, path: vec![], love: 0, cooldown: 0, baby: 0,
             aggro: None, attack_cd: 0, fuse: 0, burning: false, prey: None, owner: None, sitting: false,
-            color: size.max(1), sheared: false, regrow: 0, hurt_at: None, fire: 0, job: None, weak: 0, curing: 0, captain: false, rider: None, passenger: None, steered: None, saddled: false, kept: false, lit: false, charged: false, perch: 0, lifetime: 0, leash: None, draw: 0, aim: 0, temper: 0, buck: 0, push: None, home: None, brain: Default::default(),
+            color: size.max(1), sheared: false, regrow: 0, hurt_at: None, fire: 0, job: None, weak: 0, curing: 0, captain: false, rider: None, passenger: None, steered: None, saddled: false, kept: false, lit: false, charged: false, perch: 0, lifetime: 0, leash: None, draw: 0, aim: 0, temper: 0, buck: 0, push: None, home: None, brain: Default::default(), age: 0, fall: 0.0, air: 0, hurts: 0.0, door: None, asleep: false, mark: (0.0, 0.0),
         };
         broadcast(server, add_packet(&m));
         if let Some(p) = held_packet(&m) {
@@ -1641,7 +1729,7 @@ impl Mobs {
         }
         // Half a second of invulnerability after each hit (vanilla 10 ticks), so spam-clicking
         // doesn't stack damage.
-        if m.hurt_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) {
+        if !hit.world && m.hurt_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) {
             return;
         }
         if m.kind.hostile() || m.kind.neutral() || matches!(m.kind, Kind::IronGolem) || m.kind == Kind::Wolf && m.owner.is_none() {
@@ -1671,7 +1759,7 @@ impl Mobs {
             }
         }
         let Some(m) = mobs.get_mut(&id) else { return };
-        if m.kind == Kind::Enderman {
+        if m.kind == Kind::Enderman && damage < m.health {
             // Teleports away when hit, then comes back for you.
             let a = self.randf() * std::f32::consts::TAU;
             m.pos = (m.pos.0 + a.cos() * 8.0, m.pos.1 + 2.0, m.pos.2 + a.sin() * 8.0);
@@ -1686,10 +1774,12 @@ impl Mobs {
         let base = 0.3 + 0.5 * hit.knockback as f32;
         // Armor stands don't move, turn red or cry out.
         let stand = m.kind == Kind::ArmorStand;
-        if !stand {
+        if !stand && !hit.world {
             m.vel = (m.vel.0 / 2.0 + dx / len * base * 2.0, (m.vel.1 / 2.0 + base).min(0.4), m.vel.2 / 2.0 + dz / len * base * 2.0);
         }
-        m.hurt_at = Some(std::time::Instant::now());
+        if !hit.world {
+            m.hurt_at = Some(std::time::Instant::now());
+        }
         m.fire = m.fire.max(hit.fire);
         if !m.kind.hostile() {
             m.panic = 50;
@@ -1800,6 +1890,7 @@ impl Mobs {
         let mut out = Vec::new();
         let ids: Vec<i64> = self.mobs.lock().keys().copied().collect();
         let players: Vec<(f32, f32)> = server.all().iter().map(|p| (p.pos.0, p.pos.2)).collect();
+        let crowd = self.crowd(server);
         for id in ids {
             let Some(mut m) = self.mobs.lock().get(&id).cloned() else { continue };
             // Like vanilla's simulation distance: mobs nobody is near don't think or move (and
@@ -1840,6 +1931,7 @@ impl Mobs {
                 }
             }
             m.cooldown = m.cooldown.saturating_sub(1);
+            m.age = m.age.wrapping_add(1);
             if let Some(p) = m.passenger
                 && (server.get(p).is_none() || m.health <= 0.0)
             {
@@ -1913,6 +2005,15 @@ impl Mobs {
             }
             if matches!(m.kind, Kind::EndCrystal | Kind::Boat | Kind::ArmorStand) {
                 continue; // crystals sit on their pillar, boats and armor stands stay where they were left
+            }
+            self.surroundings(server, &mut m, &mut out);
+            // Zombies turn into drowned after 45 s under water, husks into zombies.
+            if m.air > 45 * TPS && let Some(into) = match m.kind { Kind::Zombie => Some(Kind::Drowned), Kind::Husk => Some(Kind::Zombie), _ => None } {
+                self.mobs.lock().remove(&id);
+                out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
+                let nid = self.spawn(server, into, m.pos);
+                crate::plugin::later(crate::plugin::Later::Transform(id, m.kind.identifier(), into.identifier(), nid));
+                continue;
             }
             m.weak = m.weak.saturating_sub(1);
             if m.curing > 0 {
@@ -2006,7 +2107,7 @@ impl Mobs {
                     out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
                     continue;
                 }
-                self.swim(server, &mut m, &mut out);
+                self.swim(server, &mut m);
                 if m.kind.hostile() {
                     self.laser(server, &mut m);
                 }
@@ -2032,7 +2133,13 @@ impl Mobs {
                 self.mobs.lock().insert(id, m);
                 continue;
             }
-            if m.kind.flies() {
+            if !m.asleep && m.rider.is_none() && !matches!(m.kind, Kind::Shulker | Kind::EnderDragon) {
+                self.push_apart(&mut m, &crowd);
+            }
+            self.doors(server, &mut m, &mut out);
+            if m.asleep {
+                m.vel = (0.0, 0.0, 0.0);
+            } else if m.kind.flies() {
                 self.fly_physics(server, &mut m);
             } else if m.kind.aquatic() {
                 self.swim_physics(server, &mut m);
@@ -2049,8 +2156,13 @@ impl Mobs {
                 out.push(Protocol::RemoveActorPacket(Box::new(RemoveActorPacket { target_actor_id: ActorUniqueID(id) })));
                 continue;
             }
+            let (hurts, at) = (std::mem::take(&mut m.hurts), m.pos);
             if let Some(slot) = self.mobs.lock().get_mut(&id) {
                 *slot = m;
+            }
+            // Through `hurt_with`, so it dies properly: drops, sounds, plugin events.
+            if hurts > 0.0 {
+                self.hurt_with(server, id, hurts, at, None, Hit { world: true, ..Default::default() });
             }
         }
         self.tick_arrows(server, &mut out);
@@ -2230,7 +2342,7 @@ impl Mobs {
                 let len = (dx * dx + dz * dz).sqrt().max(0.01);
                 let away = ((m.pos.0 + dx / len * 8.0).floor() as i32, feet.1, (m.pos.2 + dz / len * 8.0).floor() as i32);
                 if m.path.is_empty() || self.rand().is_multiple_of(10) {
-                    m.path = path(w, feet, away, 80);
+                    m.path = path(&m.walker(), w, feet, away, 80);
                 }
                 self.steer(m);
                 return false;
@@ -2241,10 +2353,6 @@ impl Mobs {
         let open_sky = sky(w, feet);
         // Sunlight sets zombies and skeletons on fire (1 damage a second).
         let in_water = blocks::is_water(w.get(feet.0, feet.1, feet.2));
-        if in_water {
-            m.fire = 0;
-        }
-        m.fire = m.fire.saturating_sub(1);
         let burning = (m.kind.spec().burns && day && open_sky && !in_water && m.baby == 0) || m.fire > 0;
         if burning != m.burning {
             if burning {
@@ -2253,10 +2361,8 @@ impl Mobs {
             m.burning = burning;
             out.push(data_packet(m));
         }
-        if burning && self.rand().is_multiple_of(TPS) {
-            m.health -= 1.0;
-            use bedrock::protocol::v975::enums::ActorEvent;
-            out.push(event(m.id, ActorEvent::Hurt));
+        if burning && m.age.is_multiple_of(TPS) {
+            m.hurts += 1.0;
         }
         // Target: nearest targetable player in range. Spiders are peaceful in daylight and
         // endermen until provoked (provoking sets `aggro` in `hurt`).
@@ -2276,9 +2382,15 @@ impl Mobs {
         {
             m.aggro = Some(p.id);
         }
+        // They have to see a player to go after them, and give up a while after losing sight.
+        let eye = (m.pos.0, m.pos.1 + m.kind.size().1 * 0.85, m.pos.2);
+        let see = |p: &crate::players::PlayerInfo| m.kind.senses_through_walls() || crate::guard::sees(w, eye, (p.pos.0, p.pos.1 - 1.62, p.pos.2), 1.8);
+        let had = m.brain.memory.target.map(|t| t.0);
+        let visible = self.visible.lock().clone();
         let target = m
             .aggro
             .and_then(|a| players.iter().find(|p| p.id == a && targets.contains(&a)))
+            .filter(|p| had == Some(p.id) || see(p) || dist2(p.pos, m.pos) < 32.0 * 32.0)
             .or_else(|| {
                 if !aggressive {
                     return None;
@@ -2289,18 +2401,31 @@ impl Mobs {
                     // Piglins leave players in any gold armour alone.
                     .filter(|p| m.kind != Kind::Piglin || !wears(p.id, |n| n.starts_with("minecraft:golden_")))
                     .map(|p| (p, dist2(p.pos, m.pos)))
-                    .filter(|(_, d)| *d < 16.0 * 16.0)
+                    .filter(|(p, d)| had == Some(p.id) && *d < 24.0 * 24.0 || *d < (m.kind.sight() * visible.get(&p.id).copied().unwrap_or(1.0)).powi(2) && see(p))
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(p, _)| p)
             })
             .filter(|p| server.plugins.mob_target(server, m.id, m.kind.identifier(), p))
             .cloned();
+        let seen = target.as_ref().is_some_and(&see);
+        let unseen = if seen { 0 } else { m.brain.memory.unseen + 1 };
+        // Zombies keep after you for 17 s, the others for 3 (Bedrock `must_see_forget_duration`).
+        let patience = if matches!(m.kind, Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::ZombiePigman) { 17 * TPS } else { 3 * TPS };
+        m.brain.memory.unseen = unseen;
+        let target = target.filter(|_| unseen <= patience);
+        if target.is_none() {
+            m.aggro = None;
+        }
         m.attack_cd = m.attack_cd.saturating_sub(1);
         // Memory: the target, where it was last seen (looked for for 10 s), a villager to go for.
         let mem = &mut m.brain.memory;
         mem.target = target.as_ref().map(|p| (p.id, (p.pos.0, p.pos.1 - 1.62, p.pos.2), dist2((p.pos.0, p.pos.1 - 1.62, p.pos.2), m.pos)));
         match &mem.target {
-            Some((_, at, _)) => mem.last_seen = Some((*at, 10 * TPS)),
+            Some((_, at, _)) => {
+                if seen {
+                    mem.last_seen = Some((*at, 10 * TPS));
+                }
+            }
             None => {
                 if let Some((_, left)) = &mut mem.last_seen {
                     *left = left.saturating_sub(1);
@@ -2337,7 +2462,7 @@ impl Mobs {
                 if dist2(at, m.pos) < 2.0 {
                     m.brain.memory.last_seen = None; // got there, nobody around
                 } else if m.path.is_empty() {
-                    m.path = path(w, feet, (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32), 160);
+                    m.path = path(&m.walker(), w, feet, (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32), 160);
                 }
                 self.steer(m);
                 return false;
@@ -2346,7 +2471,7 @@ impl Mobs {
                 if m.path.is_empty()
                     && let Some(q) = self.find_cover(w, feet)
                 {
-                    m.path = path(w, feet, q, 160);
+                    m.path = path(&m.walker(), w, feet, q, 160);
                 }
                 self.steer(m);
                 return false;
@@ -2364,16 +2489,22 @@ impl Mobs {
         let goal = (feet_p.0.floor() as i32, feet_p.1.floor() as i32, feet_p.2.floor() as i32);
         match m.kind {
             k if k.spec().ranged.is_some() => {
-                // Keep about 8 blocks away and shoot.
-                if d2 > 100.0 && (m.path.is_empty() || self.rand().is_multiple_of(10)) {
-                    m.path = path(w, feet, goal, 120);
-                } else if d2 < 36.0 {
-                    m.path.clear();
+                // Come closer until there's a clear shot, then circle, backing off when crowded.
+                if d2 > 100.0 || !seen {
+                    if m.path.is_empty() || self.rand().is_multiple_of(10) {
+                        m.path = path(&m.walker(), w, feet, goal, 120);
+                    }
+                } else if m.kind != Kind::Shulker && (m.path.is_empty() || self.rand().is_multiple_of(20)) {
+                    let (dx, dz, d) = (m.pos.0 - feet_p.0, m.pos.2 - feet_p.2, d2.sqrt().max(0.1));
+                    let side = if self.rand().is_multiple_of(2) { 3.0 } else { -3.0 };
+                    let back = if d2 < 36.0 { 4.0 } else { 0.0 };
+                    let to = (m.pos.0 + (dx * back - dz * side) / d, m.pos.2 + (dz * back + dx * side) / d);
+                    m.path = path(&m.walker(), w, feet, (to.0.floor() as i32, feet.1, to.1.floor() as i32), 24);
                 }
                 // Draw, then shoot (PNX: skeleton 20 gt draw, pillager 80 gt charge with
                 // loading sounds, 30 gt cooldown, 15 block range).
                 let crossbow = m.kind == Kind::Pillager;
-                if d2 >= 15.0 * 15.0 {
+                if d2 >= 15.0 * 15.0 || !seen {
                     if m.draw > 0 {
                         m.draw = 0;
                         out.push(data_packet(m));
@@ -2403,7 +2534,7 @@ impl Mobs {
                 }
             }
             Kind::Creeper => {
-                if d2 < 9.0 {
+                if d2 < 9.0 && (seen || m.fuse > 0) {
                     m.path.clear();
                     if m.fuse == 0 {
                         out.push(data_packet(&Mob { fuse: 1, ..m.clone() }));
@@ -2420,12 +2551,18 @@ impl Mobs {
                         out.push(data_packet(m));
                     }
                     if m.path.is_empty() || self.rand().is_multiple_of(10) {
-                        m.path = path(w, feet, goal, 160);
+                        m.path = path(&m.walker(), w, feet, goal, 160);
                     }
                 }
             }
             _ => {
-                if d2 < 1.6 * 1.6 + (m.kind.size().0 / 2.0).powi(2) && (feet_p.1 - m.pos.1).abs() < 2.0 {
+                // Spiders leap the last few blocks.
+                if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.on_ground && seen && (4.0..16.0).contains(&d2) && self.rand().is_multiple_of(10) {
+                    let d = d2.sqrt();
+                    m.vel = ((feet_p.0 - m.pos.0) / d * 0.6, 0.45, (feet_p.2 - m.pos.2) / d * 0.6);
+                    m.on_ground = false;
+                }
+                if d2 < 1.6 * 1.6 + (m.kind.size().0 / 2.0).powi(2) && (feet_p.1 - m.pos.1).abs() < 2.0 && seen {
                     m.path.clear();
                     if m.attack_cd == 0 {
                         m.attack_cd = MELEE_COOLDOWN;
@@ -2437,17 +2574,20 @@ impl Mobs {
                             damage: crate::health::Damage::Mob(dmg, m.kind.display()),
                             knock: (dx / len * 0.3, 0.3, dz / len * 0.3), // PNX default knockback 0.3
                         });
-                        self.thorns(m, p.id, out);
+                        self.thorns(m, p.id);
                         if let Some((effect, secs)) = m.kind.spec().hit_effect {
                             let _ = server.events.send(Event::Effect { to: p.id, effect, amplifier: 0, ticks: secs * 20 });
                         }
                     }
                 } else if m.path.is_empty() || self.rand().is_multiple_of(8) {
-                    m.path = path(w, feet, goal, 160);
+                    m.path = path(&m.walker(), w, feet, goal, 160);
                 }
             }
         }
         self.steer(m);
+        if m.draw > 0 || seen && m.path.is_empty() {
+            m.yaw = m.head_yaw; // keeps facing who it shoots at
+        }
         false
     }
 
@@ -2465,14 +2605,22 @@ impl Mobs {
             m.burning = burning;
             out.push(data_packet(m));
         }
-        if burning && self.rand().is_multiple_of(TPS) {
-            m.health -= 1.0;
+        if burning && m.age.is_multiple_of(TPS) {
+            m.hurts += 1.0;
         }
         let targets = self.targetable.lock().clone();
-        let reach = if m.kind == Kind::EnderDragon { 150.0 } else { 24.0 };
+        let reach = m.kind.sight();
+        let eye = (m.pos.0, m.pos.1 + m.kind.size().1 * 0.5, m.pos.2);
+        let had = m.brain.memory.target.map(|t| t.0);
+        let see = |p: &crate::players::PlayerInfo| m.kind.senses_through_walls() || crate::guard::sees(&server.world, eye, (p.pos.0, p.pos.1 - 1.62, p.pos.2), 1.8);
         let mut target = m.kind.hostile().then(|| {
-            server.all().into_iter().filter(|p| targets.contains(&p.id)).map(|p| (dist2(p.pos, m.pos), p)).filter(|(d, _)| *d < reach * reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, p)| p)
+            server.all().into_iter().filter(|p| targets.contains(&p.id)).map(|p| (dist2(p.pos, m.pos), p)).filter(|(d, p)| *d < reach * reach && (had == Some(p.id) || see(p))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, p)| p)
         }).flatten();
+        let seen = target.as_ref().is_some_and(&see);
+        m.brain.memory.unseen = if seen { 0 } else { m.brain.memory.unseen + 1 };
+        if m.brain.memory.unseen > 3 * TPS {
+            target = None;
+        }
         // Now and then, while circling, the dragon lands on the exit portal and sits there for
         // 20 s, where it can be hit up close (PNX DragonPhase landing approach and sitting).
         if m.kind == Kind::EnderDragon && m.perch == 0 && m.attack_cd > 0 && self.rand().is_multiple_of(PERCH_CHANCE) {
@@ -2514,7 +2662,7 @@ impl Mobs {
             let d2 = dist2(aim, m.pos);
             m.head_yaw = (-(p.pos.0 - m.pos.0)).atan2(p.pos.2 - m.pos.2).to_degrees();
             if m.kind.spec().ranged.is_some() {
-                if d2 < 20.0 * 20.0 && m.attack_cd == 0 {
+                if d2 < (reach * 0.8).powi(2) && m.attack_cd == 0 && seen {
                     m.attack_cd = 3 * TPS;
                     self.shoot(server, m, aim, out);
                 }
@@ -2584,6 +2732,149 @@ impl Mobs {
             if let Some((effect, secs)) = m.kind.spec().hit_effect {
                 let _ = server.events.send(Event::Effect { to: p.id, effect, amplifier: 2, ticks: secs * 20 });
             }
+        }
+    }
+
+    /// Everyone taking up room, by 4x4 block column: (id, position, width, height).
+    fn crowd(&self, server: &Server) -> Crowd {
+        let mut c = Crowd::new();
+        let mut add = |id: i64, p: (f32, f32, f32), size: (f32, f32)| c.entry((p.0.floor() as i32 >> 2, p.2.floor() as i32 >> 2)).or_default().push((id, p, size));
+        for m in self.mobs.lock().values() {
+            if m.dying == 0 && !m.asleep && !matches!(m.kind, Kind::ArmorStand | Kind::EndCrystal | Kind::EnderDragon | Kind::Vex | Kind::Bat | Kind::Boat) && !m.kind.cart() {
+                add(m.id, m.pos, m.kind.size());
+            }
+        }
+        for p in server.all() {
+            if self.targetable.lock().contains(&p.id) {
+                add(p.id, (p.pos.0, p.pos.1 - 1.62, p.pos.2), (0.6, 1.8));
+            }
+        }
+        c
+    }
+
+    /// Mobs don't stand inside each other or players: they push off to the sides.
+    fn push_apart(&self, m: &mut Mob, crowd: &Crowd) {
+        let (w, h) = m.kind.size();
+        let (cx, cz) = (m.pos.0.floor() as i32 >> 2, m.pos.2.floor() as i32 >> 2);
+        let (mut px, mut pz, mut n) = (0.0f32, 0.0f32, 0);
+        for (id, p, (ow, oh)) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (cx + x, cz + z))).filter_map(|c| crowd.get(&c)).flatten() {
+            let (dx, dz, r) = (m.pos.0 - p.0, m.pos.2 - p.2, (w + ow) / 2.0);
+            if *id == m.id || dx.abs() >= r || dz.abs() >= r || p.1 >= m.pos.1 + h || m.pos.1 >= p.1 + oh {
+                continue;
+            }
+            let d = (dx * dx + dz * dz).sqrt();
+            // Exactly on the same spot: any way will do.
+            let (ux, uz) = if d < 0.01 { let a = self.randf() * std::f32::consts::TAU; (a.cos(), a.sin()) } else { (dx / d, dz / d) };
+            let by = ((r - d) / r).clamp(0.1, 1.0) * 0.1;
+            (px, pz, n) = (px + ux * by, pz + uz * by, n + 1);
+            if n == 8 {
+                break;
+            }
+        }
+        m.vel.0 += px.clamp(-0.2, 0.2);
+        m.vel.2 += pz.clamp(-0.2, 0.2);
+    }
+
+    /// What the blocks around do to a mob: fire, lava, cactus, drowning, being buried.
+    fn surroundings(&self, server: &Server, m: &mut Mob, out: &mut Vec<Protocol>) {
+        let w = &server.world;
+        m.fire = m.fire.saturating_sub(1);
+        let feet = (m.pos.0.floor() as i32, (m.pos.1 + 0.05).floor() as i32, m.pos.2.floor() as i32);
+        let size = if m.kind.spec().splits { 0.5 * m.color.max(1) as f32 } else { m.kind.size().1 * if m.baby > 0 { 0.5 } else { 1.0 } };
+        let head = w.get(feet.0, (m.pos.1 + size * 0.85).floor() as i32, feet.2);
+        let here = w.get(feet.0, feet.1, feet.2);
+        let wet = blocks::is_water(here);
+        if wet {
+            m.fire = 0;
+        }
+        m.air = if blocks::is_water(head) && !m.kind.aquatic() { m.air + 1 } else { 0 };
+        if m.age.is_multiple_of(TPS) && m.air > 15 * TPS && !m.kind.breathes_water() {
+            m.hurts += 2.0;
+        }
+        if m.age.is_multiple_of(TPS / 2) && m.dying == 0 {
+            let burns = !m.kind.fireproof();
+            if burns && blocks::is_lava(here) {
+                m.hurts += 4.0;
+                m.fire = m.fire.max(15 * TPS);
+            } else if burns && matches!(blocks::short(here), "fire" | "soul_fire") {
+                m.hurts += 1.0;
+                m.fire = m.fire.max(8 * TPS);
+            } else if burns && m.on_ground && blocks::short(w.get(feet.0, (m.pos.1 - 0.1).floor() as i32, feet.2)) == "magma" {
+                m.hurts += 1.0;
+            }
+            if blocks::short(here) == "sweet_berry_bush" && m.kind != Kind::Fox && m.kind != Kind::Bee && m.vel.0.abs() + m.vel.2.abs() > 0.02 {
+                m.hurts += 1.0;
+            }
+            let r = m.kind.size().0 / 2.0 + 0.1;
+            if [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].iter().any(|(x, z)| blocks::short(w.get((m.pos.0 + x).floor() as i32, feet.1, (m.pos.2 + z).floor() as i32)) == "cactus") {
+                m.hurts += 1.0;
+            }
+            if m.kind.hates_water() && wet {
+                m.hurts += 1.0;
+            }
+            // Buried in sand or by a piston. Big mobs' heads poke into ceilings, so not them.
+            if !m.kind.flies() && m.kind != Kind::Shulker && m.kind.size().0 < 1.0 && size > 0.3 && blocks::is_full(head) && !blocks::is_leaves(head) {
+                m.hurts += 1.0;
+            }
+        }
+        // Hostile walkers and flyers mind the sun as well, in their own code.
+        if !m.kind.flies() && !m.kind.hostile() && !(m.kind.neutral() && m.aggro.is_some()) {
+            if m.burning != (m.fire > 0) {
+                m.burning = m.fire > 0;
+                out.push(data_packet(m));
+            }
+            if m.burning && m.age.is_multiple_of(TPS) {
+                m.hurts += 1.0;
+            }
+        }
+        // Not getting anywhere for 3 s: drop the plan and make another.
+        if m.age.is_multiple_of(3 * TPS) {
+            if !m.path.is_empty() && (m.pos.0 - m.mark.0).abs() + (m.pos.2 - m.mark.1).abs() < 0.3 && m.door.is_none() {
+                m.path.clear();
+            }
+            m.mark = (m.pos.0, m.pos.2);
+        }
+    }
+
+    /// Shuts a door behind whoever opened it, and beats down the one a zombie is at.
+    fn doors(&self, server: &Server, m: &mut Mob, out: &mut Vec<Protocol>) {
+        let Some((at, left)) = m.door else { return };
+        let b = server.world.get(at.0, at.1, at.2);
+        let away = dist2(m.pos, (at.0 as f32 + 0.5, at.1 as f32, at.2 as f32 + 0.5));
+        let shut = cell(b).what == What::Door;
+        if m.kind.opens_doors() {
+            if shut || !blocks::short(b).contains("door") {
+                m.door = None;
+            } else if left == 0 && away > 1.4 {
+                self.swing(server, at);
+                m.door = None;
+            } else {
+                m.door = Some((at, left.saturating_sub(1)));
+            }
+        } else if !shut || away > 9.0 || !m.kind.breaks_doors() {
+            m.door = None; // open, gone, or it walked off
+        } else if left == 0 {
+            m.door = None;
+            out.push(sound("mob.zombie.woodbreak", m.pos));
+            for y in [at.1 + 1, at.1] {
+                server.set_block(0, at.0, y, at.2, crate::world::AIR);
+            }
+        } else {
+            if left.is_multiple_of(10) {
+                out.push(sound("mob.zombie.wood", m.pos));
+            }
+            m.door = Some((at, left - 1));
+        }
+    }
+
+    /// Opens or shuts the door at `at`, both halves.
+    fn swing(&self, server: &Server, at: (i32, i32, i32)) {
+        let b = server.world.get(at.0, at.1, at.2);
+        if let Some(crate::physics::Interaction::Toggle(changes)) = crate::physics::interact(&server.world, at) {
+            for ((x, y, z), b) in changes {
+                server.set_block(0, x, y, z, b);
+            }
+            broadcast(server, sound(if cell(b).what == What::Door { "random.door_open" } else { "random.door_close" }, (at.0 as f32 + 0.5, at.1 as f32, at.2 as f32 + 0.5)));
         }
     }
 
@@ -2667,7 +2958,7 @@ impl Mobs {
         } else if d > 3.0 {
             let feet = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
             if m.path.is_empty() || self.rand().is_multiple_of(5) {
-                m.path = path(&server.world, feet, (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32), 64);
+                m.path = path(&m.walker(), &server.world, feet, (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32), 64);
             }
             if d > 6.0 {
                 let pull = 0.08 * (d - 6.0);
@@ -2718,7 +3009,7 @@ impl Mobs {
                 self.hurt(server, prey, m.kind.melee(), m.pos, None);
             }
         } else if m.path.is_empty() || self.rand().is_multiple_of(8) {
-            m.path = path(&server.world, feet, (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32), 160);
+            m.path = path(&m.walker(), &server.world, feet, (at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32), 160);
         }
         self.steer(m);
     }
@@ -2774,14 +3065,10 @@ impl Mobs {
                             damage: crate::health::Damage::Mob(m.kind.melee() * difficulty_scale().max(0.5), m.kind.display()),
                             knock: (dx / len * 0.4, fling, dz / len * 0.4),
                         });
-                        let mut fx = Vec::new();
-                        self.thorns(m, pid, &mut fx);
-                        for f in fx {
-                            let _ = server.events.send(Event::Relay { from: 0, packet: Box::new(f) });
-                        }
+                        self.thorns(m, pid);
                     }
                 } else if m.path.is_empty() || self.rand().is_multiple_of(8) {
-                    m.path = path(&server.world, feet, (feet_p.0.floor() as i32, feet_p.1.floor() as i32, feet_p.2.floor() as i32), 160);
+                    m.path = path(&m.walker(), &server.world, feet, (feet_p.0.floor() as i32, feet_p.1.floor() as i32, feet_p.2.floor() as i32), 160);
                 }
                 self.steer(m);
             }
@@ -2793,7 +3080,7 @@ impl Mobs {
                     m.path.clear();
                 } else {
                     if m.path.is_empty() || self.rand().is_multiple_of(10) {
-                        m.path = path(&server.world, feet, (feet_o.0.floor() as i32, feet_o.1.floor() as i32, feet_o.2.floor() as i32), 160);
+                        m.path = path(&m.walker(), &server.world, feet, (feet_o.0.floor() as i32, feet_o.1.floor() as i32, feet_o.2.floor() as i32), 160);
                     }
                     self.steer(m);
                 }
@@ -2809,8 +3096,7 @@ impl Mobs {
         }
     }
 
-    /// Villagers wander and run from zombies.
-    // TODO: schedules
+    /// Villagers work, meet, sleep and run from zombies.
     fn villager(&self, server: &Server, m: &mut Mob, out: &mut Vec<Protocol>) {
         // Breeding (vanilla): two adults close together make a baby when the village has a
         // spare bed (more beds within 16 blocks than villagers), then wait 5 minutes.
@@ -2882,26 +3168,39 @@ impl Mobs {
             j.uses.clear();
             crate::plugin::later(crate::plugin::Later::Restock(m.id));
         }
-        // What the brain needs on top of the usual: zombies to run from, the job block by day,
-        // and whether it's caught outside at night.
+        // What the brain needs on top of the usual: zombies to run from, and where the time of day
+        // says to be: at the job block, then the bell, then in bed (vanilla's schedule).
         let feet = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
+        let w = &server.world;
         let t = server.time().rem_euclid(24_000);
         let night = (12_500..23_500).contains(&t);
+        let meeting = (9_000..11_000).contains(&t);
+        let away = |s: (i32, i32, i32), r: f32| dist2(m.pos, (s.0 as f32 + 0.5, s.1 as f32, s.2 as f32 + 0.5)) > r * r;
+        let work = m.job.as_ref().and_then(|j| j.site).filter(|s| !night && !meeting && away(*s, 3.0));
+        let meet = m.brain.memory.meet.or_else(|| (meeting && m.age.is_multiple_of(200)).then(|| crate::villagers::find_block(w, feet, 32, |_, b| blocks::short(b) == "bell")).flatten()).filter(|s| meeting && away(*s, 4.0));
+        let bed = match m.brain.memory.bed.filter(|_| night) {
+            Some(b) => crate::villagers::is_bed_head(w.get(b.0, b.1, b.2)).then_some(b),
+            None if night && (m.age + m.id as u32).is_multiple_of(200) => crate::villagers::find_bed(w, m.id, feet),
+            None => None,
+        };
         m.brain.memory.threat = self.nearest(m, 8.0, |o| matches!(o.kind, Kind::Zombie | Kind::Drowned | Kind::Husk | Kind::ZombieVillager)).map(|(_, p)| p);
-        m.brain.memory.work = m.job.as_ref().and_then(|j| j.site).filter(|s| !night && dist2(m.pos, (s.0 as f32 + 0.5, s.1 as f32, s.2 as f32 + 0.5)) > 9.0);
-        m.brain.memory.wants_cover = night && m.baby == 0 && sky(&server.world, feet);
+        (m.brain.memory.work, m.brain.memory.meet, m.brain.memory.bed) = (work, meet, bed);
+        m.brain.memory.wants_cover = night && m.baby == 0 && sky(w, feet);
         let _ = self.think(server, m);
+        // Out of bed: morning, a zombie, a hit, or the bed is gone.
+        if m.asleep && m.brain.doing != crate::ai::Behavior::Sleep {
+            m.asleep = false;
+            out.push(data_packet(m));
+        }
     }
 
     /// Fish and squid: drift to random spots in the water; flop and suffocate on land.
-    fn swim(&self, server: &Server, m: &mut Mob, out: &mut Vec<Protocol>) {
+    fn swim(&self, server: &Server, m: &mut Mob) {
         let w = &server.world;
         let feet = (m.pos.0.floor() as i32, m.pos.1.floor() as i32, m.pos.2.floor() as i32);
         if !blocks::is_water(w.get(feet.0, feet.1, feet.2)) {
-            if self.rand().is_multiple_of(TPS) {
-                m.health -= 1.0;
-                use bedrock::protocol::v975::enums::ActorEvent;
-                out.push(event(m.id, ActorEvent::Hurt));
+            if m.age.is_multiple_of(TPS) {
+                m.hurts += 1.0;
             }
             return;
         }
@@ -2962,7 +3261,7 @@ impl Mobs {
         if m.path.is_empty() && self.rand().is_multiple_of(100) {
             let a = self.randf() * std::f32::consts::TAU;
             let r = 3.0 + self.randf() * 7.0;
-            m.path = path(&server.world, feet, (feet.0 + (a.cos() * r) as i32, feet.1, feet.2 + (a.sin() * r) as i32), 120);
+            m.path = path(&m.walker(), &server.world, feet, (feet.0 + (a.cos() * r) as i32, feet.1, feet.2 + (a.sin() * r) as i32), 120);
         }
         self.steer(m);
     }
@@ -2991,15 +3290,10 @@ impl Mobs {
     }
 
     /// Thorns on the player `m` just hit: the damage comes straight back at the mob.
-    fn thorns(&self, m: &mut Mob, player: i64, out: &mut Vec<Protocol>) {
+    fn thorns(&self, m: &mut Mob, player: i64) {
         let armor: Vec<Vec<u8>> = crate::players::EQUIPMENT.lock().as_ref().and_then(|e| e.get(&player)).map(|e| e.armor.iter().flatten().map(|s| s.item.user_data_buffer.clone()).collect()).unwrap_or_default();
         let refs: Vec<&[u8]> = armor.iter().map(|a| a.as_slice()).collect();
-        let d = crate::enchant::thorns(&refs, || self.randf());
-        if d > 0.0 {
-            use bedrock::protocol::v975::enums::ActorEvent;
-            m.health -= d;
-            out.push(event(m.id, ActorEvent::Hurt));
-        }
+        m.hurts += crate::enchant::thorns(&refs, || self.randf());
     }
 
     /// Mobs vanish far from players (instantly past 128 blocks, now and then past 32), unless
@@ -3404,7 +3698,7 @@ impl Mobs {
         });
         drop(arrows);
         for (mid, dmg, from, by) in mob_hits {
-            let hit = Hit { knockback: by.punch, fire: if by.flame { 50 } else { 0 }, looting: 0, creative: false };
+            let hit = Hit { knockback: by.punch, fire: if by.flame { 50 } else { 0 }, looting: 0, creative: false, world: false };
             // Impaling: +2.5 a level against water mobs (tridents).
             // Below half health the wither's armor turns arrows away (vanilla second phase).
             if by.damage.is_none() && self.mobs.lock().get(&mid).is_some_and(|m| m.kind == Kind::Wither && m.health <= m.kind.max_health() / 2.0) {
@@ -3498,25 +3792,37 @@ impl Mobs {
                     if m.path.is_empty() || self.rand().is_multiple_of(10) {
                         let (dx, dz) = (m.pos.0 - t.0, m.pos.2 - t.2);
                         let len = (dx * dx + dz * dz).sqrt().max(0.01);
-                        m.path = path(&server.world, feet, (feet.0 + (dx / len * 8.0) as i32, feet.1, feet.2 + (dz / len * 8.0) as i32), 120);
+                        m.path = path(&m.walker(), &server.world, feet, (feet.0 + (dx / len * 8.0) as i32, feet.1, feet.2 + (dz / len * 8.0) as i32), 120);
                     }
                 } else if m.path.is_empty() {
                     let a = self.randf() * std::f32::consts::TAU;
-                    m.path = path(&server.world, feet, (feet.0 + (a.cos() * 7.0) as i32, feet.1, feet.2 + (a.sin() * 7.0) as i32), 120);
+                    m.path = path(&m.walker(), &server.world, feet, (feet.0 + (a.cos() * 7.0) as i32, feet.1, feet.2 + (a.sin() * 7.0) as i32), 120);
                 }
             }
             B::SeekShade => {
                 if m.path.is_empty()
                     && let Some(q) = self.find_cover(&server.world, feet)
                 {
-                    m.path = path(&server.world, feet, q, 160);
+                    m.path = path(&m.walker(), &server.world, feet, q, 160);
                 }
             }
-            B::GoToWork => {
-                if let Some(site) = mem.work
+            B::Sleep => {
+                if let Some(b) = mem.bed && !m.asleep {
+                    if dist2(m.pos, (b.0 as f32 + 0.5, b.1 as f32, b.2 as f32 + 0.5)) < 4.0 {
+                        m.path.clear();
+                        m.asleep = true;
+                        m.pos = (b.0 as f32 + 0.5, b.1 as f32 + 0.5625, b.2 as f32 + 0.5);
+                        broadcast(server, data_packet(m));
+                    } else if m.path.is_empty() || self.rand().is_multiple_of(40) {
+                        m.path = path(&m.walker(), &server.world, feet, b, 400);
+                    }
+                }
+            }
+            B::GoToWork | B::Gather => {
+                if let Some(site) = mem.work.or(mem.meet)
                     && (m.path.is_empty() || self.rand().is_multiple_of(20))
                 {
-                    m.path = path(&server.world, feet, site, 200);
+                    m.path = path(&m.walker(), &server.world, feet, site, 200);
                 }
             }
             B::Breed => {
@@ -3524,7 +3830,7 @@ impl Mobs {
                     if d2 < 2.5 {
                         partner = Some(mate);
                     } else if m.path.is_empty() || self.rand().is_multiple_of(20) {
-                        m.path = path(&server.world, feet, block(at), 160);
+                        m.path = path(&m.walker(), &server.world, feet, block(at), 160);
                     }
                 }
             }
@@ -3534,7 +3840,7 @@ impl Mobs {
                     if d2 < 6.0 {
                         m.path.clear();
                     } else if m.path.is_empty() || self.rand().is_multiple_of(10) {
-                        m.path = path(&server.world, feet, block(at), 160);
+                        m.path = path(&m.walker(), &server.world, feet, block(at), 160);
                     }
                 }
             }
@@ -3542,7 +3848,7 @@ impl Mobs {
                 if let Some((_, at, _)) = mem.parent
                     && (m.path.is_empty() || self.rand().is_multiple_of(20))
                 {
-                    m.path = path(&server.world, feet, block(at), 160);
+                    m.path = path(&m.walker(), &server.world, feet, block(at), 160);
                 }
             }
             B::EatGrass => {
@@ -3568,7 +3874,7 @@ impl Mobs {
                 if m.path.is_empty() && m.brain.ticks == 0 {
                     let a = self.randf() * std::f32::consts::TAU;
                     let r = 3.0 + self.randf() * 7.0;
-                    m.path = path(&server.world, feet, (feet.0 + (a.cos() * r) as i32, feet.1, feet.2 + (a.sin() * r) as i32), 120);
+                    m.path = path(&m.walker(), &server.world, feet, (feet.0 + (a.cos() * r) as i32, feet.1, feet.2 + (a.sin() * r) as i32), 120);
                 }
             }
             // hostile behaviours; passive memory never has a target, villager or sunburn
@@ -3638,16 +3944,20 @@ impl Mobs {
         let w = &server.world;
         let (x, y, z) = m.pos;
         let feet = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        let in_water = blocks::is_water(w.get(feet.0, feet.1, feet.2));
-        if in_water && m.kind == Kind::Drowned {
+        let here = w.get(feet.0, feet.1, feet.2);
+        let (in_water, in_lava) = (blocks::is_water(here), blocks::is_lava(here));
+        if in_water && m.kind.sinks() {
             m.vel.1 = (m.vel.1 - 0.02).max(-0.1); // sinks and walks the sea floor
-            if m.target.is_some() && !m.on_ground {
+            if m.kind == Kind::Drowned && m.target.is_some() && !m.on_ground {
                 m.vel.1 += 0.03;
             }
-        } else if in_water {
+        } else if in_water || in_lava {
             m.vel.1 = (m.vel.1 + 0.04).min(0.12); // float
         } else {
             m.vel.1 -= GRAVITY;
+            if m.kind == Kind::Chicken {
+                m.vel.1 = m.vel.1.max(-0.15); // flaps down
+            }
         }
         // Spiders climb walls they walk into.
         if m.kind == Kind::Spider && m.target.is_some() {
@@ -3656,38 +3966,72 @@ impl Mobs {
                 m.vel.1 = 0.2;
             }
         }
-        // Horizontal: blocked by solid blocks at feet/head; a one-block step is jumped onto
-        // (vanilla jump, about 1.25 blocks), not stepped through.
+        let tall = m.kind.size().1 * if m.baby > 0 { 0.5 } else { 1.0 };
+        // How high the block at (bx, by, bz) reaches. Striders walk on lava.
+        let top = |bx: i32, by: i32, bz: i32| {
+            let c = cell(w.get(bx, by, bz));
+            let h = if m.kind == Kind::Strider && c.what == What::Lava { 1.0 } else { c.height };
+            (h > 0.0).then_some(by as f32 + h)
+        };
+        // The highest thing in the way of a body with its feet at `at` in that column.
+        let in_way = |bx: i32, bz: i32, at: f32| {
+            (at.floor() as i32 - 1..=(at + tall - 0.01).floor() as i32).filter_map(|by| top(bx, by, bz)).filter(|t| *t > at + 0.001).fold(None, |a: Option<f32>, t| Some(a.map_or(t, |a| a.max(t))))
+        };
+        // Horizontal: half a block (slabs, beds) is walked up, a whole one is jumped (vanilla jump,
+        // about 1.25 blocks), and fences are too high for either.
         let (nx, nz) = (x + m.vel.0, z + m.vel.2);
         let (bx, bz) = (nx.floor() as i32, nz.floor() as i32);
-        let fy = y.floor() as i32;
-        let h = m.kind.size().1.ceil() as i32;
-        let clear = |yy: i32| (0..h.max(1)).all(|dy| walkable(w.get(bx, yy + dy, bz)));
         let (mut px, mut py, mut pz) = (x, y, z);
-        if clear(fy) {
-            px = nx;
-            pz = nz;
-        } else if m.on_ground && clear(fy + 1) && walkable(w.get(feet.0, fy + h + 1, feet.2)) {
-            m.vel.1 = JUMP;
-            m.on_ground = false;
-        } else if !m.on_ground && clear(fy + 1) {
+        let wall = in_way(bx, bz, y);
+        let fits = |t: f32| in_way(bx, bz, t).is_none() && in_way(feet.0, feet.2, y.max(t - 0.01)).is_none_or(|own| own <= t);
+        match wall {
+            None => (px, pz) = (nx, nz),
+            Some(t) if m.on_ground && t - y <= 0.5625 && fits(t) => (px, py, pz) = (nx, t, nz),
+            Some(t) if m.on_ground && t - y <= 1.2 && fits(t) => {
+                m.vel.1 = JUMP;
+                m.on_ground = false;
+            }
+            // Climbing out of the water.
+            Some(t) if (in_water || in_lava) && t - y <= 1.2 && fits(t) => m.vel.1 = m.vel.1.max(0.4),
             // Mid-jump: wait to clear the edge, keep heading there.
-        } else {
-            m.vel.0 = 0.0;
-            m.vel.2 = 0.0;
-            m.target = None;
+            Some(t) if !m.on_ground && t - y <= 1.2 && fits(t) => {}
+            Some(_) => {
+                m.vel.0 = 0.0;
+                m.vel.2 = 0.0;
+                m.target = None;
+                let door = (bx, feet.1, bz);
+                if m.door.is_none() && cell(w.get(door.0, door.1, door.2)).what == What::Door {
+                    if m.kind.opens_doors() {
+                        self.swing(server, door);
+                        m.door = Some((door, TPS));
+                    } else if m.kind.breaks_doors() {
+                        m.door = Some((door, 24 * TPS));
+                    }
+                }
+            }
         }
         // Vertical.
         let ny = py + m.vel.1;
         let (cx, cz) = (px.floor() as i32, pz.floor() as i32);
-        if m.vel.1 <= 0.0 && solid(w.get(cx, ny.floor() as i32, cz)) {
-            py = ny.floor() + 1.0;
+        let floor = (m.vel.1 <= 0.0).then(|| (ny.floor() as i32 - 1..=py.floor() as i32).filter_map(|by| top(cx, by, cz)).filter(|t| *t <= py + 0.001 && *t >= ny).fold(f32::MIN, f32::max)).filter(|t| *t > f32::MIN);
+        if let Some(t) = floor {
+            m.fall += py - t;
+            // Three blocks are free, and hay or honey softens the rest.
+            let on = blocks::short(w.get(cx, (t - 0.1).floor() as i32, cz));
+            let soft = if matches!(on, "hay_block" | "honey_block") { 0.2 } else if on == "slime" { 0.0 } else { 1.0 };
+            let free = if m.kind == Kind::Goat { 13.0 } else { 3.0 };
+            if m.fall > free && !m.kind.lands_softly() && !in_water {
+                m.hurts += ((m.fall - free) * soft).ceil();
+            }
+            m.fall = 0.0;
+            py = t;
             m.vel.1 = 0.0;
             m.on_ground = true;
-        } else if m.vel.1 > 0.0 && solid(w.get(cx, (ny + m.kind.size().1).floor() as i32, cz)) {
+        } else if m.vel.1 > 0.0 && cell(w.get(cx, (ny + tall).floor() as i32, cz)).height > 0.0 {
             m.vel.1 = 0.0;
             m.on_ground = false;
         } else {
+            m.fall = if in_water || in_lava || m.vel.1 > 0.0 { 0.0 } else { m.fall + py - ny };
             py = ny;
             m.on_ground = false;
         }
@@ -4220,7 +4564,7 @@ impl Mobs {
                         id, kind, pos, vel: (0.0, 0.0, 0.0), yaw, health, on_ground: false, target: None, panic: 0, dying: 0,
                         sent: (pos, yaw, yaw), head_yaw: yaw, path: vec![], love: 0, cooldown: 0, baby: baby.parse().unwrap_or(0),
                         aggro: None, attack_cd: 0, fuse: 0, burning: false, prey: None, owner, sitting: *sitting == "1",
-                        color: color.parse().unwrap_or(0).min(15), sheared: *sheared == "1", regrow: if *sheared == "1" { 3 * 60 * TPS } else { 0 }, hurt_at: None, fire: 0, job: job.clone(), weak: 0, curing: 0, captain: false, rider: None, passenger: None, steered: None, saddled, kept, lit: false, charged: false, perch: 0, lifetime: 0, leash: None, draw: 0, aim: 0, temper, buck: 0, push: None, home, brain: Default::default(),
+                        color: color.parse().unwrap_or(0).min(15), sheared: *sheared == "1", regrow: if *sheared == "1" { 3 * 60 * TPS } else { 0 }, hurt_at: None, fire: 0, job: job.clone(), weak: 0, curing: 0, captain: false, rider: None, passenger: None, steered: None, saddled, kept, lit: false, charged: false, perch: 0, lifetime: 0, leash: None, draw: 0, aim: 0, temper, buck: 0, push: None, home, age: 0, fall: 0.0, air: 0, hurts: 0.0, door: None, asleep: false, mark: (0.0, 0.0), brain: Default::default(),
                     });
                     if let Some(site) = job.and_then(|j| j.site) {
                         crate::villagers::claim(site, id);
@@ -4285,64 +4629,9 @@ pub fn cart_store(home: (i32, i32, i32)) -> (i32, i32, i32) {
     (home.0, home.1 - 100_000, home.2)
 }
 
-/// Whether a mob can stand at block `p` (feet there and above free, solid ground below).
+/// Whether a mob can stand at block `p`.
 pub(crate) fn standable(w: &crate::world::World, p: (i32, i32, i32)) -> bool {
-    walkable(w.get(p.0, p.1, p.2)) && walkable(w.get(p.0, p.1 + 1, p.2)) && {
-        let below = w.get(p.0, p.1 - 1, p.2);
-        solid(below) || blocks::is_water(below)
-    }
-}
-
-/// A* toward `goal`: 8 directions, step up 1, drop up to 3, water costs more, avoids lava.
-/// Gives up after `budget` nodes and returns the path to the closest point.
-pub fn path(w: &crate::world::World, start: (i32, i32, i32), goal: (i32, i32, i32), budget: usize) -> Vec<(i32, i32, i32)> {
-    use std::cmp::Reverse;
-    use std::collections::BinaryHeap;
-    let h = |p: (i32, i32, i32)| ((p.0 - goal.0).abs() + (p.2 - goal.2).abs() + (p.1 - goal.1).abs()) as u32 * 10;
-    let mut open = BinaryHeap::new();
-    let mut came: HashMap<(i32, i32, i32), ((i32, i32, i32), u32)> = HashMap::new();
-    came.insert(start, (start, 0));
-    open.push(Reverse((h(start), start)));
-    let (mut best, mut best_h) = (start, h(start));
-    let mut expanded = 0;
-    while let Some(Reverse((_, p))) = open.pop() {
-        expanded += 1;
-        if p == goal || expanded > budget {
-            break;
-        }
-        let g = came[&p].1;
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            let diag = dx != 0 && dz != 0;
-            // Diagonals only when both sides are open (no corner cutting).
-            if diag && !(walkable(w.get(p.0 + dx, p.1, p.2)) && walkable(w.get(p.0, p.1, p.2 + dz))) {
-                continue;
-            }
-            let (nx, nz) = (p.0 + dx, p.2 + dz);
-            let next = [0, 1, -1, -2, -3].into_iter().map(|dy| (nx, p.1 + dy, nz)).find(|&q| {
-                standable(w, q) && (q.1 <= p.1 || walkable(w.get(p.0, p.1 + 2, p.2)))
-            });
-            let Some(q) = next else { continue };
-            let water = blocks::is_water(w.get(q.0, q.1, q.2));
-            let cost = g + if diag { 14 } else { 10 } + if water { 20 } else { 0 } + ((p.1 - q.1).max(0) as u32) * 4;
-            if came.get(&q).is_none_or(|&(_, c)| cost < c) {
-                came.insert(q, (p, cost));
-                let hq = h(q);
-                if hq < best_h {
-                    (best, best_h) = (q, hq);
-                }
-                open.push(Reverse((cost + hq, q)));
-            }
-        }
-    }
-    let end = if came.contains_key(&goal) { goal } else { best };
-    let mut out = vec![];
-    let mut c = end;
-    while c != start {
-        out.push(c);
-        c = came[&c].0;
-    }
-    out.reverse();
-    out
+    crate::walk::stand(w, p, &Default::default()).is_some()
 }
 
 /// Melee damage of the held item (vanilla Bedrock values).
@@ -4418,6 +4707,168 @@ mod tests {
         assert!(server.mobs.mobs.lock()[&id].pos.0 > 201.0, "and walked over it");
     }
 
+    fn state(n: &str, of: &[(&str, crate::blocks::State)]) -> i32 {
+        crate::blocks::with(crate::blocks::any_state(&format!("minecraft:{n}")).unwrap(), of)
+    }
+
+    fn mob(server: &Server, id: i64) -> Option<Mob> {
+        server.mobs.mobs.lock().get(&id).cloned()
+    }
+
+    #[test]
+    fn the_world_hurts_mobs() {
+        let _serial = SERIAL.lock();
+        let server = Server::new();
+        server.set_time(18_000);
+        let spawn = |k: Kind, x: f32, y: f32| {
+            let id = server.mobs.spawn(&server, k, (x, y, 900.5));
+            if let Some(m) = server.mobs.mobs.lock().get_mut(&id) {
+                m.baby = 0;
+            }
+            id
+        };
+        let ticks = |n: u32| (0..n).for_each(|_| server.mobs.tick(&server));
+        // A 22 block drop, as in a mob grinder: 19 damage. Chickens and golems don't mind.
+        let (z, hen, golem) = (spawn(Kind::Zombie, 900.5, -38.0), spawn(Kind::Chicken, 930.5, -38.0), spawn(Kind::IronGolem, 960.5, -38.0));
+        ticks(40);
+        assert_eq!(mob(&server, z).map(|m| m.health), Some(1.0));
+        assert_eq!(mob(&server, golem).map(|m| m.health), Some(100.0));
+        ticks(60);
+        assert_eq!(mob(&server, hen).map(|m| m.health), Some(4.0));
+        // Lava kills, and the drops are there; what lives in the Nether is fine.
+        for x in [1000, 1030] {
+            for (dx, dz) in (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b))) {
+                server.world.set(x + dx, -61, 900 + dz, state("lava", &[]));
+            }
+        }
+        let (cow, cube) = (spawn(Kind::Cow, 1000.5, -61.0), spawn(Kind::ZombiePigman, 1030.5, -61.0));
+        let before = server.entities.count();
+        ticks(40);
+        assert!(mob(&server, cow).is_none(), "the cow died");
+        assert!(server.entities.count() > before, "and dropped something");
+        assert_eq!(mob(&server, cube).map(|m| m.health), Some(20.0));
+        // Under water: animals drown, zombies turn into drowned.
+        for (dx, dz) in (-3..=3i32).flat_map(|a| (-3..=3i32).map(move |b| (a, b))) {
+            for y in -60..-50 {
+                let b = if dx.abs() == 3 || dz.abs() == 3 || y == -51 { "glass" } else { "water" };
+                server.world.set(1060 + dx, y, 900 + dz, state(b, &[]));
+            }
+        }
+        let (pig, z) = (spawn(Kind::Pig, 1060.5, -56.0), spawn(Kind::Zombie, 1060.5, -57.0));
+        ticks(15 * TPS + 60);
+        assert!(mob(&server, pig).is_none_or(|m| m.health < 10.0), "drowning");
+        ticks(32 * TPS);
+        assert!(mob(&server, z).is_none());
+        assert!(server.mobs.mobs.lock().values().any(|m| m.kind == Kind::Drowned && (m.pos.0 - 1060.5).abs() < 3.0), "a drowned instead");
+    }
+
+    #[test]
+    fn hostiles_need_to_see_you() {
+        let _serial = SERIAL.lock();
+        let server = Server::new();
+        server.set_time(18_000);
+        server.join(crate::players::PlayerInfo { pos: (1510.5, -60.0 + 1.62, 900.5), ..crate::players::tests::sample(77) });
+        server.mobs.set_targetable(77, true);
+        let wall = |b: i32| {
+            for (z, y) in (890..=911).flat_map(|z| (-60..-55).map(move |y| (z, y))) {
+                server.world.set(1506, y, z, b);
+            }
+        };
+        wall(state("stone", &[]));
+        let z = server.mobs.spawn(&server, Kind::Skeleton, (1500.5, -60.0, 900.5));
+        let run = |n: u32| (0..n).any(|_| {
+            server.mobs.tick(&server);
+            mob(&server, z).is_some_and(|m| m.brain.memory.target.is_some())
+        });
+        assert!(!run(10 * TPS), "not through a wall");
+        wall(crate::world::AIR);
+        assert!(run(TPS), "in the open");
+        wall(state("stone", &[]));
+        for _ in 0..4 * TPS {
+            server.mobs.tick(&server);
+        }
+        assert!(mob(&server, z).unwrap().brain.memory.target.is_none(), "gave up 3 s after losing sight");
+        assert!(mob(&server, z).unwrap().brain.memory.last_seen.is_some(), "and looks where you were");
+        // Sneaking gets you closer.
+        wall(crate::world::AIR);
+        server.mobs.set_visible(77, 0.3);
+        if let Some(m) = server.mobs.mobs.lock().get_mut(&z) {
+            (m.pos, m.brain.memory) = ((1500.5, -60.0, 900.5), Default::default());
+        }
+        server.mobs.tick(&server);
+        assert!(mob(&server, z).unwrap().brain.memory.target.is_none());
+    }
+
+    #[test]
+    fn mobs_stay_in_pens_and_apart() {
+        let _serial = SERIAL.lock();
+        let server = Server::new();
+        server.set_time(6_000);
+        for i in -3..=3 {
+            for (x, z) in [(i, -3), (i, 3), (-3, i), (3, i)] {
+                server.world.set(1200 + x, -60, 900 + z, state("oak_fence", &[]));
+            }
+        }
+        // All in one spot of a 5x5 pen.
+        let ids: Vec<i64> = (0..8).map(|_| server.mobs.spawn(&server, Kind::Sheep, (1200.5, -60.0, 900.5))).collect();
+        for _ in 0..60 * TPS {
+            server.mobs.tick(&server);
+        }
+        let at: Vec<_> = ids.iter().map(|&i| mob(&server, i).unwrap().pos).collect();
+        assert!(at.iter().all(|p| (p.0 - 1200.5).abs() < 3.0 && (p.2 - 900.5).abs() < 3.0 && p.1 < -59.9), "all inside: {at:?}");
+        for (i, a) in at.iter().enumerate() {
+            assert!(at[..i].iter().all(|b| (a.0 - b.0).abs() + (a.2 - b.2).abs() > 0.2), "nobody inside another: {at:?}");
+        }
+        // Half steps are walked up without a jump.
+        server.world.set(1301, -60, 900, state("oak_slab", &[]));
+        let id = server.mobs.spawn(&server, Kind::Cow, (1300.5, -60.0, 900.5));
+        let mut top = -60.0f32;
+        for _ in 0..8 {
+            let mut mobs = server.mobs.mobs.lock();
+            let m = mobs.get_mut(&id).unwrap();
+            (m.vel.0, m.vel.2) = (0.2, 0.0);
+            server.mobs.physics(&server, m);
+            top = top.max(m.pos.1);
+        }
+        assert_eq!(top, -59.5);
+    }
+
+    #[test]
+    fn villagers_open_doors_and_sleep_at_night() {
+        use crate::blocks::State::Bool;
+        let _serial = SERIAL.lock();
+        let server = Server::new();
+        // A house with a door and a bed; the villager is outside at dusk.
+        for (dx, dz) in (-4..=4).flat_map(|a| (-4..=4).map(move |b| (a, b))) {
+            for y in -60..=-57 {
+                if dx == 4 || dx == -4 || dz == 4 || dz == -4 || y == -57 {
+                    server.world.set(1400 + dx, y, 900 + dz, state("stone", &[]));
+                }
+            }
+        }
+        for (y, up) in [(-60, false), (-59, true)] {
+            server.world.set(1404, y, 900, state("wooden_door", &[("open_bit", Bool(false)), ("upper_block_bit", Bool(up))]));
+        }
+        server.world.set(1398, -60, 900, state("bed", &[("head_piece_bit", Bool(true))]));
+        server.world.set(1399, -60, 900, state("bed", &[("head_piece_bit", Bool(false))]));
+        let v = server.mobs.spawn(&server, Kind::Villager, (1409.5, -60.0, 900.5));
+        server.mobs.mobs.lock().get_mut(&v).unwrap().baby = 0;
+        server.set_time(13_000);
+        let mut opened = false;
+        for _ in 0..60 * TPS {
+            server.mobs.tick(&server);
+            opened |= cell(server.world.get(1404, -60, 900)).what != What::Door;
+        }
+        let m = mob(&server, v).unwrap();
+        assert!(opened && m.asleep, "in bed after {:?}: at {:?}, doing {:?}", opened, m.pos, m.brain.doing);
+        assert_eq!(cell(server.world.get(1404, -60, 900)).what, What::Door, "and shut the door");
+        server.set_time(1_000);
+        for _ in 0..5 {
+            server.mobs.tick(&server);
+        }
+        assert!(!mob(&server, v).unwrap().asleep, "up in the morning");
+    }
+
     #[test]
     fn mobs_fall_wander_and_die_with_drops() {
         let _serial = SERIAL.lock();
@@ -4447,7 +4898,7 @@ mod tests {
             w.set(3, -60, z, stone);
             w.set(3, -59, z, stone);
         }
-        let p = path(w, (0, -60, 0), (6, -60, 0), 400);
+        let p = path(&crate::walk::Walker::default(), w, (0, -60, 0), (6, -60, 0), 400);
         assert_eq!(p.last(), Some(&(6, -60, 0)), "reaches the far side: {p:?}");
         assert!(p.iter().all(|&(x, _, z)| !(x == 3 && (-3..=3).contains(&z))), "never walks through the wall");
 

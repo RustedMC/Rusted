@@ -9,7 +9,7 @@ where each part of the PowerNukkitX port stands.
 
 ✅ done · 🔨 in progress · ⏳ planned
 
-**Where we are:** 0.8.4. The world generator is seed-exact with PNX, survival mostly plays like
+**Where we are:** 0.8.5. The world generator is seed-exact with PNX, survival mostly plays like
 vanilla, and the plugin API is past PNX's (231 events, Rust, `.wasm`, Lua and JavaScript). What's
 left is mostly the last 10% of vanilla, hardening against bad clients, and proving it holds up
 under real load.
@@ -99,11 +99,14 @@ Close every known gap where Rusted is simpler than vanilla or PNX.
 - ⏳ The end credits screen after the dragon (needs bedrock-rs to export it)
 
 ### Mobs
-- ⏳ PNX's behaviour system for mob AI (Rusted uses a simpler AI today): proper goals, memory and sensors
-- ⏳ Path-finding around doors, fences, water and lava like vanilla
+- ✅ **0.8.5** Mob AI on goals, memory and sensors: line of sight, last seen spot, circling, schedules
+- ✅ **0.8.5** Path-finding around doors, fences, water, fire and lava
+- ✅ **0.8.5** Falls, lava, fire, cactus, drowning and suffocation hurt mobs; mobs push each other apart
+- ⏳ Wide mobs (ravagers, spiders, horses) need wide enough gaps
 - ⏳ Every mob checked against vanilla: drops, health, speed, attack, special abilities
 - ⏳ The newer mobs: creaking (and creaking hearts), bogged, breeze, armadillo, sniffer, frog and tadpole behaviour in full
-- ⏳ Villager schedules (work, gather, sleep, panic), job site claiming in full, zombie villager curing in full
+- ✅ **0.8.5** Villager schedules: work, gather, sleep, panic
+- ⏳ Job site claiming in full, zombie villager curing in full
 - ⏳ Raids match vanilla wave by wave, including ravagers and evokers' vexes
 - ⏳ Warden: sniffing, digging, anger and the darkness effect
 - ⏳ Ender dragon fight checked in full: phases, crystals, respawning the dragon, the exit portal and gateways

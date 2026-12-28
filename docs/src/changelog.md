@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.5
+
+**Mobs that behave like mobs**
+
+**Seeing you**
+- Hostile mobs have to see you: no more being hunted or shot at through walls. Out of sight they go where they last saw you, and give up after 3 seconds (zombies after 17).
+- Sneaking and invisibility make them notice you later. Blazes, ghasts and phantoms spot you from further away.
+- Skeletons circle around you and back off when you get close, and spiders leap.
+
+**Getting around**
+- Fences and walls hold animals in: before, they could hop over them. They walk through open doors and gates, and up slabs without jumping.
+- They go around fire, cactus, berry bushes, magma and lava.
+- Villagers open doors and shut them behind them. On hard difficulty zombies and vindicators break them down.
+- Mobs push each other apart instead of standing in one spot, and make a new plan when they're stuck.
+
+**The world hurts them**
+- Falls, lava, fire, magma, cactus, berry bushes, drowning and being buried. So mob grinders work, and mobs that burn in the sun leave their drops.
+- Zombies sink, and turn into drowned after 45 seconds under water; husks turn into zombies. Water hurts endermen, blazes, striders and snow golems.
+
+**Villagers**
+- They have a day: work, meet at the bell late in the morning, and sleep in their own bed at night.
+
 ## 0.8.4
 
 **Nothing is lost or doubled when the server crashes, and no more walking through walls**

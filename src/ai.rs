@@ -26,10 +26,14 @@ pub enum Behavior {
     FollowParent,
     /// A tamed pet more than 6 blocks from its owner: catch up (teleport if very far).
     FollowOwner,
+    /// Villagers at night: go to bed and stay there till morning.
+    Sleep,
     /// Burning in daylight (skeletons, strays), or a villager outside at night: find a roof.
     SeekShade,
     /// Villagers by day: walk back to their job block.
     GoToWork,
+    /// Villagers late in the morning: meet at the bell.
+    Gather,
     /// A sheared sheep on grass: eat it and grow wool back.
     EatGrass,
     /// Walk somewhere random nearby.
@@ -50,8 +54,9 @@ impl Behavior {
             Behavior::HuntVillager => 6,
             Behavior::FollowParent => 5,
             Behavior::FollowOwner => 5,
+            Behavior::Sleep => 5,
             Behavior::SeekShade => 4,
-            Behavior::GoToWork => 3,
+            Behavior::GoToWork | Behavior::Gather => 3,
             Behavior::EatGrass => 2,
             Behavior::Roam => 1,
             Behavior::Idle => 0,
@@ -91,6 +96,12 @@ pub struct Memory {
     pub threat: Option<(f32, f32, f32)>,
     /// Villagers: their job block, while it's daytime and they're away from it.
     pub work: Option<(i32, i32, i32)>,
+    /// Villagers: their bed, at night.
+    pub bed: Option<(i32, i32, i32)>,
+    /// Villagers: the bell, while it's time to meet there and they're away from it.
+    pub meet: Option<(i32, i32, i32)>,
+    /// Hostiles: ticks since they last saw their target.
+    pub unseen: u32,
     /// Villagers: outside at night, wanting a roof.
     pub wants_cover: bool,
     /// Tamed pets: where the owner is and how far (squared).
@@ -146,6 +157,8 @@ impl Brain {
             Behavior::Search => m.last_seen.is_some_and(|(_, left)| left > 0),
             Behavior::SeekShade => f.sunburnt,
             Behavior::GoToWork => m.work.is_some(),
+            Behavior::Sleep => m.bed.is_some(),
+            Behavior::Gather => m.meet.is_some(),
             Behavior::Breed => f.in_love && m.mate.is_some(),
             Behavior::Tempt => !f.baby && m.feeder.is_some(),
             Behavior::FollowParent => f.baby && m.parent.is_some_and(|p| p.2 > PARENT_FAR),
@@ -160,7 +173,7 @@ impl Brain {
     /// Picks what to do this tick. Returns the new behaviour if it changed (the caller then
     /// drops the old one's path and starts the new one).
     pub fn decide(&mut self, f: &Facts) -> Option<Behavior> {
-        const ALL: [Behavior; 14] = [
+        const ALL: [Behavior; 16] = [
             Behavior::Sit,
             Behavior::Panic,
             Behavior::Attack,
@@ -170,8 +183,10 @@ impl Brain {
             Behavior::HuntVillager,
             Behavior::FollowParent,
             Behavior::FollowOwner,
+            Behavior::Sleep,
             Behavior::SeekShade,
             Behavior::GoToWork,
+            Behavior::Gather,
             Behavior::EatGrass,
             Behavior::Roam,
             Behavior::Idle,
